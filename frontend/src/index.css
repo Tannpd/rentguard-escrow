@@ -1,0 +1,505 @@
+@import url('https://fonts.googleapis.com/css2?family=Courier+Prime:ital,wght@0,400;0,700;1,400;1,700&family=Outfit:wght@300;400;600;700;900&family=Special+Elite&display=swap');
+
+:root {
+  --bg-dark: #0f172a;
+  --bg-card: #1e293b;
+  --bg-dossier: #1a2236;
+  --brand-yellow: #ffd700;
+  --brand-yellow-dim: rgba(255, 215, 0, 0.15);
+  --court-red: #ef4444;
+  --court-red-dim: rgba(239, 68, 68, 0.15);
+  --verified-green: #10b981;
+  --verified-green-dim: rgba(16, 185, 129, 0.15);
+  --dossier-paper: #f8f4eb;
+  --text-dark: #2d3748;
+  --text-muted: #64748b;
+  --font-typewriter: 'Special Elite', 'Courier New', Courier, monospace;
+  --font-sans: 'Outfit', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-monospace: 'Courier Prime', Courier, monospace;
+}
+
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  background-color: var(--bg-dark);
+  color: #f8fafc;
+  font-family: var(--font-sans);
+  background-image: 
+    radial-gradient(rgba(255, 215, 0, 0.05) 1.5px, transparent 1.5px),
+    linear-gradient(to bottom, #0f172a, #0b0f19);
+  background-size: 24px 24px, 100% 100%;
+  min-height: 100vh;
+  overflow-x: hidden;
+}
+
+/* Custom Scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-dark);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--bg-card);
+  border-radius: 4px;
+  border: 1px solid var(--brand-yellow-dim);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--brand-yellow);
+}
+
+/* --- THE CONFIDENTIAL DOSSIER FRAME --- */
+.dossier-container {
+  max-width: 1200px;
+  margin: 40px auto;
+  padding: 0 20px;
+}
+
+.dossier-folder {
+  background: var(--bg-dossier);
+  border: 2px solid var(--brand-yellow);
+  border-radius: 12px;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5), inset 0 0 100px rgba(0, 0, 0, 0.3);
+  position: relative;
+  overflow: hidden;
+  margin-top: 10px;
+}
+
+/* Dossier Header and Tabs */
+.dossier-tabs {
+  display: flex;
+  background: #090e18;
+  border-bottom: 2px solid var(--brand-yellow);
+  overflow-x: auto;
+}
+
+.dossier-tab {
+  padding: 16px 24px;
+  font-family: var(--font-typewriter);
+  font-size: 14px;
+  color: var(--text-muted);
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-right: 1px solid rgba(255, 215, 0, 0.1);
+  transition: all 0.2s ease;
+  position: relative;
+  white-space: nowrap;
+}
+
+.dossier-tab:hover {
+  color: var(--brand-yellow);
+  background: rgba(255, 215, 0, 0.05);
+}
+
+.dossier-tab.active {
+  color: var(--bg-dark);
+  background: var(--brand-yellow);
+  font-weight: bold;
+}
+
+.dossier-tab.active::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: #000;
+}
+
+/* Dossier Metadata strip */
+.dossier-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: rgba(255, 215, 0, 0.03);
+  border-bottom: 1px dashed var(--brand-yellow-dim);
+  padding: 12px 24px;
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  color: var(--brand-yellow);
+}
+
+.dossier-meta-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* --- THE LEGAL LEDGER SHEET (PAPER LOOK) --- */
+.ledger-sheet {
+  background: var(--dossier-paper);
+  color: var(--text-dark);
+  padding: 40px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.15), 0 4px 10px rgba(0, 0, 0, 0.2);
+  background-image: linear-gradient(#e5e7eb 1px, transparent 1px);
+  background-size: 100% 28px;
+  line-height: 28px;
+  position: relative;
+  font-family: var(--font-monospace);
+}
+
+.ledger-sheet::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 60px;
+  bottom: 0;
+  width: 2px;
+  background: #f87171;
+  opacity: 0.5;
+}
+
+.ledger-content {
+  margin-left: 50px;
+}
+
+/* Typewriter headers */
+.typewriter-title {
+  font-family: var(--font-typewriter);
+  font-size: 26px;
+  font-weight: bold;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  margin-bottom: 24px;
+  color: #111827;
+  border-bottom: 2px solid #111827;
+  padding-bottom: 6px;
+  display: inline-block;
+}
+
+/* Contract line input style */
+.contract-form-group {
+  margin-bottom: 28px;
+}
+
+.contract-label {
+  font-family: var(--font-typewriter);
+  font-size: 14px;
+  font-weight: bold;
+  color: #374151;
+  display: block;
+}
+
+.contract-input {
+  width: 100%;
+  border: none;
+  border-bottom: 2px solid #6b7280;
+  background: transparent;
+  color: #111827;
+  font-family: var(--font-monospace);
+  font-size: 16px;
+  padding: 6px 0;
+  outline: none;
+  transition: border-bottom-color 0.2s ease;
+}
+
+.contract-input:focus {
+  border-bottom-color: var(--court-red);
+}
+
+.contract-input-read {
+  border-bottom: 1px dashed #9ca3af;
+}
+
+/* Yellow Crime scene markers */
+.evidence-marker {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--brand-yellow);
+  color: var(--bg-dark);
+  font-family: var(--font-typewriter);
+  font-weight: 900;
+  padding: 4px 8px;
+  border: 2px solid #000;
+  border-radius: 4px;
+  transform: rotate(-3deg);
+  box-shadow: 2px 2px 0px #000;
+  font-size: 12px;
+  margin-right: 8px;
+}
+
+.evidence-marker-active {
+  animation: pulse-marker 1.5s infinite;
+}
+
+@keyframes pulse-marker {
+  0% { transform: scale(1) rotate(-3deg); box-shadow: 2px 2px 0px #000; }
+  50% { transform: scale(1.08) rotate(2deg); box-shadow: 3px 3px 0px #000; }
+  100% { transform: scale(1) rotate(-3deg); box-shadow: 2px 2px 0px #000; }
+}
+
+/* Rubber Stamp Verdict Effect */
+.verdict-stamp {
+  position: absolute;
+  top: 40px;
+  right: 40px;
+  border: 4px double var(--court-red);
+  color: var(--court-red);
+  font-family: var(--font-typewriter);
+  font-size: 28px;
+  font-weight: 900;
+  text-transform: uppercase;
+  padding: 10px 24px;
+  transform: rotate(12deg);
+  opacity: 0;
+  transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+  background: rgba(248, 244, 235, 0.8);
+  box-shadow: 0 0 10px rgba(0, 0, 0, 0.05);
+  pointer-events: none;
+  z-index: 10;
+}
+
+.verdict-stamp.stamp-active {
+  opacity: 1;
+  transform: scale(1) rotate(-8deg);
+  animation: stamp-slam 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+}
+
+.verdict-stamp.stamp-refunded {
+  border-color: var(--verified-green);
+  color: var(--verified-green);
+}
+
+@keyframes stamp-slam {
+  0% { transform: scale(3) rotate(45deg); opacity: 0; filter: blur(4px); }
+  70% { transform: scale(0.9) rotate(-15deg); opacity: 0.8; }
+  100% { transform: scale(1) rotate(-8deg); opacity: 1; }
+}
+
+/* Custom Split Bar Display */
+.split-bar-container {
+  height: 24px;
+  background: var(--verified-green); /* default tenant share */
+  border-radius: 4px;
+  overflow: hidden;
+  position: relative;
+  border: 2px solid #000;
+  display: flex;
+}
+
+.split-bar-landlord {
+  height: 100%;
+  background: var(--court-red);
+  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  color: #fff;
+  font-size: 11px;
+  font-weight: bold;
+  padding-right: 8px;
+  white-space: nowrap;
+  font-family: var(--font-monospace);
+}
+
+.split-bar-tenant {
+  flex-grow: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  color: #fff;
+  font-size: 11px;
+  font-weight: bold;
+  padding-left: 8px;
+  white-space: nowrap;
+  font-family: var(--font-monospace);
+}
+
+/* Courtroom Decree styling */
+.decree-box {
+  background: #111827;
+  border-left: 4px solid var(--brand-yellow);
+  color: #e5e7eb;
+  padding: 16px 20px;
+  font-family: var(--font-monospace);
+  margin-top: 14px;
+  border-radius: 0 4px 4px 0;
+  box-shadow: inset 0 2px 6px rgba(0,0,0,0.4);
+}
+
+.decree-title {
+  font-family: var(--font-typewriter);
+  color: var(--brand-yellow);
+  font-size: 13px;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+  letter-spacing: 1px;
+}
+
+/* Forensic CRT log panel */
+.forensic-log-panel {
+  background: #090d16;
+  border: 1px solid #1e293b;
+  border-radius: 6px;
+  padding: 16px;
+  font-family: var(--font-monospace);
+  font-size: 12px;
+  color: #4ade80; /* green CRT */
+  max-height: 160px;
+  overflow-y: auto;
+  box-shadow: inset 0 0 10px #000;
+  position: relative;
+}
+
+.forensic-log-panel::after {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+  background-size: 100% 3px, 6px 100%;
+  pointer-events: none;
+}
+
+.forensic-log-item {
+  margin-bottom: 6px;
+}
+
+/* --- JUDGE GAVEL ANIMATION OVERLAY --- */
+.gavel-overlay {
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  background: rgba(11, 15, 25, 0.9);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  z-index: 100;
+  animation: fade-in 0.3s ease forwards;
+}
+
+.gavel-icon-wrap {
+  font-size: 120px;
+  animation: gavel-strike 0.8s ease-in-out infinite alternate;
+  transform-origin: bottom right;
+  filter: drop-shadow(0 0 20px var(--brand-yellow));
+}
+
+@keyframes gavel-strike {
+  0% { transform: rotate(0deg); }
+  25% { transform: rotate(-35deg); }
+  50% { transform: rotate(15deg); }
+  60% { transform: rotate(20deg); }
+  85% { transform: rotate(-10deg); }
+  100% { transform: rotate(10deg); }
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Core Buttons */
+.dossier-btn {
+  background: #111827;
+  color: #fff;
+  border: 1px solid var(--brand-yellow);
+  padding: 10px 20px;
+  font-family: var(--font-typewriter);
+  cursor: pointer;
+  transition: all 0.2s ease;
+  font-size: 13px;
+  border-radius: 4px;
+}
+
+.dossier-btn:hover:not(:disabled) {
+  background: var(--brand-yellow);
+  color: var(--bg-dark);
+  box-shadow: 0 0 15px rgba(255, 215, 0, 0.4);
+}
+
+.dossier-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.dossier-btn-danger {
+  border-color: var(--court-red);
+}
+
+.dossier-btn-danger:hover:not(:disabled) {
+  background: var(--court-red);
+  color: #fff;
+  box-shadow: 0 0 15px rgba(239, 68, 68, 0.4);
+}
+
+.dossier-btn-success {
+  border-color: var(--verified-green);
+}
+
+.dossier-btn-success:hover:not(:disabled) {
+  background: var(--verified-green);
+  color: #fff;
+  box-shadow: 0 0 15px rgba(16, 185, 129, 0.4);
+}
+
+/* Dossier Folder Side Index and Case files */
+.case-index-sidebar {
+  border-right: 1px dashed var(--brand-yellow-dim);
+  padding-right: 20px;
+}
+
+.case-card {
+  background: rgba(30, 41, 59, 0.6);
+  border: 1px solid rgba(255, 215, 0, 0.1);
+  padding: 16px;
+  border-radius: 8px;
+  margin-bottom: 16px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  position: relative;
+}
+
+.case-card:hover {
+  border-color: var(--brand-yellow);
+  background: rgba(30, 41, 59, 0.9);
+}
+
+.case-card.selected {
+  border-left: 4px solid var(--brand-yellow);
+  background: var(--bg-card);
+}
+
+.status-badge {
+  font-family: var(--font-typewriter);
+  font-size: 10px;
+  text-transform: uppercase;
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-weight: bold;
+  display: inline-block;
+}
+
+.status-active {
+  background: var(--brand-yellow-dim);
+  color: var(--brand-yellow);
+  border: 1px solid var(--brand-yellow);
+}
+
+.status-disputed {
+  background: var(--court-red-dim);
+  color: var(--court-red);
+  border: 1px solid var(--court-red);
+}
+
+.status-resolved {
+  background: var(--verified-green-dim);
+  color: var(--verified-green);
+  border: 1px solid var(--verified-green);
+}
+
+.status-failed {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--text-muted);
+  border: 1px solid var(--text-muted);
+}
