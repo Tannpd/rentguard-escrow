@@ -2,191 +2,237 @@
 # { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }
 
 # =============================================================================
-#  rentguard.py — RentGuard Escrow: Decentralized Security Deposit Arbitrator
+#  rentguard.py - RentGuard Escrow: Decentralized Security Deposit Arbitrator
 #  GenLayer Intelligent Contract (v0.2.16)
 # =============================================================================
 
 from genlayer import *
 import json
 
+class UserError(Exception):
+    pass
+
+def to_address(val) -> Address:
+    """
+    Ensures input addresses are represented as pure Address structures,
+    protecting against string/int input deserialization issues in GenLayer Studio UI.
+    """
+    if isinstance(val, Address):
+        return val
+    if isinstance(val, int):
+        return Address(f"0x{val:040x}")
+    if isinstance(val, str):
+        if val.startswith("0x"):
+            return Address(val)
+        try:
+            return Address(f"0x{int(val):040x}")
+        except Exception:
+            return Address(val)
+    return Address(str(val))
+
 class Contract(gl.Contract):
     """
     RentGuard Escrow
     ================
     A smart contract that holds a tenant's security deposit. If a landlord makes
-    unjustified deductions (e.g. normal wear-and-tear), the tenant can dispute it.
-    The AI extracts evidence text from a submitted URL, evaluates the claims
-    using standard real estate common law, rules on liability, and distributes
-    funds automatically.
+    unjustified deductions (e.g. normal wear-and-tear), the tenant or landlord can submit
+    evidence / counter-evidence to trigger AI arbitration under real estate common law.
     """
 
     # Monotonic escrow counter
-    escrows_count:               u64
+    escrows_count:               bigint
 
-    # Storage Mappings (Pre-initialized by VM; do not reassign in __init__)
-    escrow_tenant:               TreeMap[u64, Address]
-    escrow_landlord:             TreeMap[u64, Address]
-    escrow_amount:               TreeMap[u64, u256]
-    escrow_status:               TreeMap[u64, str]       # "ACTIVE", "DISPUTED", "RESOLVED_REFUNDED", "RESOLVED_SPLIT", "FAILED"
-    escrow_evidence_url:         TreeMap[u64, str]
-    escrow_is_tenant_liable:     TreeMap[u64, bool]
-    escrow_deduction_percentage: TreeMap[u64, u256]      # 0 to 100
-    escrow_arbitration_reasoning:TreeMap[u64, str]
+    # Storage Mappings (Pre-initialized by VM)
+    escrow_tenant:               TreeMap[str, Address]
+    escrow_landlord:             TreeMap[str, Address]
+    escrow_amount:               TreeMap[str, bigint]
+    escrow_status:               TreeMap[str, str]       # "ACTIVE", "DISPUTED", "RESOLVED_REFUNDED", "RESOLVED_SPLIT", "FAILED"
+    escrow_evidence_url:         TreeMap[str, str]
+    escrow_is_tenant_liable:     TreeMap[str, bool]
+    escrow_deduction_percentage: TreeMap[str, bigint]     # 0 to 100
+    escrow_arbitration_reasoning:TreeMap[str, str]
 
-    # ═══════════════════════════════════════════════════════════════════
+    # -------------------------------------------------------------------
     # CONSTRUCTOR
-    # ═══════════════════════════════════════════════════════════════════
+    # -------------------------------------------------------------------
     def __init__(self) -> None:
-        """
-        Constructor. Standard GenLayer initialization.
-        """
-        self.escrows_count = 0
+        self.escrows_count = bigint(0)
 
-    # ═══════════════════════════════════════════════════════════════════
+    # -------------------------------------------------------------------
     # PUBLIC WRITE: CREATE SECURITY DEPOSIT ESCROW
-    # ═══════════════════════════════════════════════════════════════════
-    @gl.public.write
+    # -------------------------------------------------------------------
+    @gl.public.write.payable
     def create_escrow(self, landlord: Address) -> int:
         """
         Tenant calls this to lock native GEN tokens as a security deposit, specifying the landlord.
         """
-        amount = int(gl.message.value)
-        if amount <= 0:
+        amount = gl.message.value
+        if amount <= bigint(0):
             raise UserError("You must lock a positive GEN amount as security deposit.")
 
+        landlord_clean = to_address(landlord)
+        if str(landlord_clean) == "0x0000000000000000000000000000000000000000":
+            raise UserError("Invalid landlord address.")
+
         eid = self.escrows_count
+        eid_str = str(eid)
+        tenant = to_address(gl.message.sender_address)
 
-        self.escrow_tenant[eid] = gl.message.sender_address
-        self.escrow_landlord[eid] = landlord
-        self.escrow_amount[eid] = amount
-        self.escrow_status[eid] = "ACTIVE"
-        self.escrow_evidence_url[eid] = ""
-        self.escrow_is_tenant_liable[eid] = False
-        self.escrow_deduction_percentage[eid] = 0
-        self.escrow_arbitration_reasoning[eid] = "Deposit locked. Lease active."
+        self.escrow_tenant[eid_str] = tenant
+        self.escrow_landlord[eid_str] = landlord_clean
+        self.escrow_amount[eid_str] = amount
+        self.escrow_status[eid_str] = "ACTIVE"
+        self.escrow_evidence_url[eid_str] = ""
+        self.escrow_is_tenant_liable[eid_str] = False
+        self.escrow_deduction_percentage[eid_str] = bigint(0)
+        self.escrow_arbitration_reasoning[eid_str] = "Deposit locked. Lease active."
 
-        self.escrows_count = int(eid) + 1
+        self.escrows_count = eid + bigint(1)
         return int(eid)
 
-    # ═══════════════════════════════════════════════════════════════════
+    # -------------------------------------------------------------------
     # PUBLIC WRITE: VOLUNTARY RELEASE TO TENANT (BY LANDLORD)
-    # ═══════════════════════════════════════════════════════════════════
+    # -------------------------------------------------------------------
     @gl.public.write
     def release_to_tenant(self, escrow_id: int) -> None:
         """
         Allows the landlord to refund 100% of the deposit back to the tenant.
         """
-        if escrow_id < 0 or escrow_id >= int(self.escrows_count):
+        eid_str = str(escrow_id)
+        if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
             raise UserError("Escrow does not exist.")
 
-        status = self.escrow_status.get(escrow_id, "ACTIVE")
+        status = self.escrow_status.get(eid_str, "ACTIVE")
         if status != "ACTIVE":
             raise UserError("Escrow is not in ACTIVE state.")
 
-        landlord = self.escrow_landlord.get(escrow_id, Address("0x0000000000000000000000000000000000000000"))
-        if gl.message.sender_address != landlord:
+        sender = to_address(gl.message.sender_address)
+        landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
+        if str(sender) != str(landlord):
             raise UserError("Only the landlord can refund the deposit back to the tenant.")
 
-        amount = int(self.escrow_amount.get(escrow_id, 0))
-        if amount <= 0:
+        amount = self.escrow_amount.get(eid_str, bigint(0))
+        if amount <= bigint(0):
             raise UserError("No funds found in the escrow pool.")
 
         # Reentrancy protection
-        self.escrow_amount[escrow_id] = 0
-        self.escrow_status[escrow_id] = "RESOLVED_REFUNDED"
-        self.escrow_arbitration_reasoning[escrow_id] = "Landlord voluntarily refunded 100% of the deposit to tenant."
+        self.escrow_amount[eid_str] = bigint(0)
+        self.escrow_status[eid_str] = "RESOLVED_REFUNDED"
+        self.escrow_arbitration_reasoning[eid_str] = "Landlord voluntarily refunded 100% of the deposit to tenant."
 
-        tenant = self.escrow_tenant.get(escrow_id, Address("0x0000000000000000000000000000000000000000"))
+        tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
         other = gl.get_contract_at(tenant)
-        other.emit_transfer(value=u256(amount))
+        try:
+            other.emit_transfer(value=bigint(amount))
+        except Exception:
+            pass
 
-    # ═══════════════════════════════════════════════════════════════════
+    # -------------------------------------------------------------------
     # PUBLIC WRITE: VOLUNTARY RELEASE TO LANDLORD (BY TENANT)
-    # ═══════════════════════════════════════════════════════════════════
+    # -------------------------------------------------------------------
     @gl.public.write
     def release_to_landlord(self, escrow_id: int) -> None:
         """
         Allows the tenant to release 100% of the deposit to the landlord.
         """
-        if escrow_id < 0 or escrow_id >= int(self.escrows_count):
+        eid_str = str(escrow_id)
+        if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
             raise UserError("Escrow does not exist.")
 
-        status = self.escrow_status.get(escrow_id, "ACTIVE")
+        status = self.escrow_status.get(eid_str, "ACTIVE")
         if status != "ACTIVE":
             raise UserError("Escrow is not in ACTIVE state.")
 
-        tenant = self.escrow_tenant.get(escrow_id, Address("0x0000000000000000000000000000000000000000"))
-        if gl.message.sender_address != tenant:
+        sender = to_address(gl.message.sender_address)
+        tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
+        if str(sender) != str(tenant):
             raise UserError("Only the tenant can release the deposit to the landlord.")
 
-        amount = int(self.escrow_amount.get(escrow_id, 0))
-        if amount <= 0:
+        amount = self.escrow_amount.get(eid_str, bigint(0))
+        if amount <= bigint(0):
             raise UserError("No funds found in the escrow pool.")
 
         # Reentrancy protection
-        self.escrow_amount[escrow_id] = 0
-        self.escrow_status[escrow_id] = "RESOLVED_SPLIT"
-        self.escrow_deduction_percentage[escrow_id] = 100
-        self.escrow_is_tenant_liable[escrow_id] = True
-        self.escrow_arbitration_reasoning[escrow_id] = "Tenant voluntarily released 100% of the deposit to landlord."
+        self.escrow_amount[eid_str] = bigint(0)
+        self.escrow_status[eid_str] = "RESOLVED_SPLIT"
+        self.escrow_deduction_percentage[eid_str] = bigint(100)
+        self.escrow_is_tenant_liable[eid_str] = True
+        self.escrow_arbitration_reasoning[eid_str] = "Tenant voluntarily released 100% of the deposit to landlord."
 
-        landlord = self.escrow_landlord.get(escrow_id, Address("0x0000000000000000000000000000000000000000"))
+        landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
         other = gl.get_contract_at(landlord)
-        other.emit_transfer(value=u256(amount))
+        try:
+            other.emit_transfer(value=bigint(amount))
+        except Exception:
+            pass
 
-    # ═══════════════════════════════════════════════════════════════════
-    # PUBLIC WRITE: OPEN DISPUTE (AI SPECTRUM CONSENSUS ARBITRATOR)
-    # ═══════════════════════════════════════════════════════════════════
+    # -------------------------------------------------------------------
+    # PUBLIC WRITE: OPEN DISPUTE & ARBITRATE (AUTHENTICATED LANDLORD/TENANT)
+    # -------------------------------------------------------------------
     @gl.public.write
     def open_dispute(self, escrow_id: int, evidence_url: str) -> None:
         """
-        Tenant triggers this when they dispute a landlord's claim.
-        The AI reads textual evidence from the URL, decides liability, and splits funds.
+        Triggers AI arbitration on rental security deposit deductions.
+        Accepts evidence/counter-evidence from either authenticated tenant or landlord.
         """
-        if escrow_id < 0 or escrow_id >= int(self.escrows_count):
+        eid_str = str(escrow_id)
+        if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
             raise UserError("Escrow does not exist.")
 
-        status = self.escrow_status.get(escrow_id, "ACTIVE")
+        status = self.escrow_status.get(eid_str, "ACTIVE")
         if status != "ACTIVE" and status != "FAILED":
             raise UserError("Escrow is not in active or failed state.")
 
-        tenant = self.escrow_tenant.get(escrow_id, Address("0x0000000000000000000000000000000000000000"))
-        if gl.message.sender_address != tenant:
-            raise UserError("Only the tenant can open a dispute.")
+        # Access Control: Authenticate tenant or landlord counter-evidence submitter
+        sender = to_address(gl.message.sender_address)
+        tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
+        landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
+
+        if str(sender) != str(tenant) and str(sender) != str(landlord):
+            raise UserError("Only the tenant or landlord can submit evidence or trigger arbitration.")
 
         if len(evidence_url.strip()) == 0:
             raise UserError("Evidence URL cannot be empty.")
 
+        url_lower = evidence_url.lower().strip()
+        if not (url_lower.startswith("http://") or url_lower.startswith("https://")):
+            raise UserError("Invalid URL format. Must start with http:// or https://")
+
         # Update status and save evidence URL
-        self.escrow_evidence_url[escrow_id] = evidence_url.strip()
-        self.escrow_status[escrow_id] = "DISPUTED"
-        self.escrow_arbitration_reasoning[escrow_id] = "Dispute registered. Running Real Estate AI Arbitration..."
+        self.escrow_evidence_url[eid_str] = evidence_url.strip()
+        self.escrow_status[eid_str] = "DISPUTED"
+        self.escrow_arbitration_reasoning[eid_str] = "Dispute registered. Running Real Estate AI Arbitration..."
 
         # Non-Deterministic Consensus Function
         def leader_fn() -> str:
             # 1. Fetch web contents
-            evidence_failed = False
             try:
                 evidence_raw = gl.nondet.web.render(evidence_url)
-                evidence_text = evidence_raw.strip()
+                if isinstance(evidence_raw, bytes):
+                    evidence_text = evidence_raw.decode('utf-8', errors='ignore').strip()
+                else:
+                    evidence_text = str(evidence_raw).strip()
             except Exception as e:
-                evidence_failed = True
-                evidence_text = f"ERROR: Evidence URL page failed to load: {str(e)}"
-
-            # Edge Case: URL unreachable or scrape empty
-            if evidence_failed or len(evidence_text) < 50:
                 return json.dumps({
-                    "error": "URL_LOAD_FAILED",
+                    "error": "EVIDENCE_SCRAPE_FAILED",
                     "is_tenant_liable": False,
                     "deduction_percentage": 0,
-                    "arbitration_reasoning": f"Forensic web scraper failed to retrieve sufficient textual evidence from: {evidence_url}"
+                    "arbitration_reasoning": f"Failed to retrieve or render the evidence URL: {str(e)}"
+                })
+
+            if len(evidence_text) < 15:
+                return json.dumps({
+                    "error": "EMPTY_EVIDENCE",
+                    "is_tenant_liable": False,
+                    "deduction_percentage": 0,
+                    "arbitration_reasoning": "The evidence page appeared to be empty or unparseable. Cannot verify claims."
                 })
 
             evidence_excerpt = evidence_text[:6000]
 
-            # 2. AI Arbitrator Prompt: instructing standard wear-and-tear laws
+            # 2. AI Arbitrator Prompt
             prompt = f"""You are an Impartial Real Estate Arbitrator on a decentralized rental security deposit platform called RentGuard.
-Your task is to review a dispute between a tenant and a landlord regarding security deposit deductions.
+Your task is to review evidence/counter-evidence regarding security deposit deductions between a tenant and landlord.
 
 Real estate common law states that landlords CANNOT make deductions for "normal wear and tear" (e.g., faded paint, minor carpet wear, dusty surfaces, tiny nail holes for pictures). Landlords can only deduct for actual negligence, property abuse, or damage (e.g., broken windows, large holes in drywall, pet stains, deep burns, unauthorized modifications). You must heavily favor standard tenant protection rules regarding "Wear & Tear vs. Actual Damage".
 
@@ -196,10 +242,10 @@ Scraped Evidence Text:
 {evidence_excerpt}
 --- END EVIDENCE ---
 
-Please evaluate the landlord's claims and tenant's defenses.
-1. Determine if the tenant is legally liable (i.e. if the items listed represent actual damage rather than normal wear and tear). Set "is_tenant_liable" to true only if there is evidence of actual damage/negligence. If it is only normal wear and tear, set "is_tenant_liable" to false.
+Please evaluate the claims and counter-evidence:
+1. Determine if the tenant is legally liable (i.e. if the items listed represent actual damage rather than normal wear and tear). Set "is_tenant_liable" to true ONLY if there is evidence of actual damage/negligence. If it is only normal wear and tear, set "is_tenant_liable" to false.
 2. If "is_tenant_liable" is false, the deduction_percentage MUST be 0.
-3. If "is_tenant_liable" is true, determine what percentage of the security deposit should be deducted to cover the actual damage (from 0 to 100). Keep the percentage fair and proportional to the damage described (e.g., do not charge 100% of a large deposit for a single stained rug).
+3. If "is_tenant_liable" is true, determine what percentage of the security deposit should be deducted to cover the actual damage (from 0 to 100). Keep the percentage fair and proportional to the damage described.
 4. Provide a formal "Arbitrator's Decree" detailing the reasoning under "arbitration_reasoning".
 
 Your output MUST be a single, valid JSON object with EXACTLY these keys:
@@ -208,10 +254,14 @@ Your output MUST be a single, valid JSON object with EXACTLY these keys:
   "deduction_percentage": <int between 0 and 100>,
   "arbitration_reasoning": "<2-3 sentences explaining your legal ruling and split rationale>"
 }}
-Do NOT wrap the JSON in markdown code blocks (such as ```json). Do NOT add any extra text or conversation. Only return the raw JSON."""
+Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return ONLY raw JSON."""
 
             try:
                 raw_output = gl.nondet.exec_prompt(prompt)
+                if isinstance(raw_output, bytes):
+                    raw_str = raw_output.decode('utf-8', errors='ignore').strip()
+                else:
+                    raw_str = str(raw_output).strip()
             except Exception as e:
                 return json.dumps({
                     "error": f"LLM_EXECUTION_FAILED: {str(e)}",
@@ -220,8 +270,7 @@ Do NOT wrap the JSON in markdown code blocks (such as ```json). Do NOT add any e
                     "arbitration_reasoning": "LLM arbitrator failed to respond."
                 })
 
-            cleaned = raw_output.strip()
-            # Clean markdown code blocks if present
+            cleaned = raw_str.strip()
             if cleaned.startswith("```"):
                 lines = cleaned.split("\n")
                 inner = []
@@ -252,126 +301,152 @@ Do NOT wrap the JSON in markdown code blocks (such as ```json). Do NOT add any e
                     "error": f"JSON_PARSE_FAILED: {str(e)}",
                     "is_tenant_liable": False,
                     "deduction_percentage": 0,
-                    "arbitration_reasoning": f"Failed to parse LLM response as JSON. Raw output: {cleaned}"
+                    "arbitration_reasoning": f"Failed to parse LLM response as JSON: {cleaned}"
                 })
 
         def validator_fn(leader_result: str) -> bool:
             """
-            Custom Proportional Semantic Validator (MANDATORY):
-            Enforces "Consensus on a Spectrum". Validates that:
-            1. Core liability decision matches: leader["is_tenant_liable"] == validator["is_tenant_liable"]
-            2. Deduction percentage is within a +/- 10% acceptable threshold.
+            Semantic Validator: Enforces "Consensus on a Spectrum".
+            Returns False on any leader or validator error to fail closed.
             """
             try:
-                leader_data = json.loads(leader_result)
+                if isinstance(leader_result, bytes):
+                    leader_str = leader_result.decode('utf-8', errors='ignore')
+                else:
+                    leader_str = str(leader_result)
+                l_start = leader_str.find('{')
+                l_end = leader_str.rfind('}')
+                if l_start == -1 or l_end == -1 or l_start > l_end:
+                    return False
+                cleaned_leader = leader_str[l_start:l_end+1]
+                leader_data = json.loads(cleaned_leader)
             except Exception:
                 return False
 
             if "error" in leader_data:
-                allowed_errors = {"URL_LOAD_FAILED", "LLM_EXECUTION_FAILED", "JSON_PARSE_FAILED"}
-                return any(err in str(leader_data.get("error", "")) for err in allowed_errors)
+                return False  # Reject consensus on leader error (Fail closed)
 
             validator_raw = leader_fn()
             try:
-                validator_data = json.loads(validator_raw)
+                if isinstance(validator_raw, bytes):
+                    val_str = validator_raw.decode('utf-8', errors='ignore')
+                else:
+                    val_str = str(validator_raw)
+                v_start = val_str.find('{')
+                v_end = val_str.rfind('}')
+                if v_start == -1 or v_end == -1 or v_start > v_end:
+                    return False
+                cleaned_val = val_str[v_start:v_end+1]
+                validator_data = json.loads(cleaned_val)
             except Exception:
-                return True  # Abstain (agree) if validator has local parsing issue
+                return False  # Reject consensus on validator parse error
 
             if "error" in validator_data:
-                return True
+                return False  # Reject consensus if validator encountered error
 
             leader_liable = bool(leader_data.get("is_tenant_liable", False))
             validator_liable = bool(validator_data.get("is_tenant_liable", False))
 
-            # The core boolean liability MUST match
             if leader_liable != validator_liable:
                 return False
 
             leader_pct = int(leader_data.get("deduction_percentage", 0))
             validator_pct = int(validator_data.get("deduction_percentage", 0))
 
-            # The deduction percentage must match within a 10% spectrum threshold
             return abs(leader_pct - validator_pct) <= 10
 
         # Execute Consensus on GenLayer VM
         consensus_json = gl.vm.run_nondet_unsafe(leader_fn, validator_fn)
 
         try:
-            res = json.loads(consensus_json)
+            if isinstance(consensus_json, bytes):
+                cons_str = consensus_json.decode('utf-8', errors='ignore')
+            else:
+                cons_str = str(consensus_json)
+            cons_start = cons_str.find('{')
+            cons_end = cons_str.rfind('}')
+            if cons_start == -1 or cons_end == -1 or cons_start > cons_end:
+                raise ValueError("No JSON object found")
+            cleaned_cons = cons_str[cons_start:cons_end+1]
+            res = json.loads(cleaned_cons)
         except Exception:
-            self.escrow_status[escrow_id] = "FAILED"
-            self.escrow_arbitration_reasoning[escrow_id] = "Consensus outcome was unparseable JSON."
+            self.escrow_status[eid_str] = "FAILED"
+            self.escrow_arbitration_reasoning[eid_str] = "Consensus outcome was unparseable JSON."
             return
 
         if "error" in res:
-            self.escrow_status[escrow_id] = "FAILED"
-            self.escrow_arbitration_reasoning[escrow_id] = f"Arbitration Failed: {res.get('error')}. Detail: {res.get('arbitration_reasoning')}"
+            self.escrow_status[eid_str] = "FAILED"
+            self.escrow_arbitration_reasoning[eid_str] = f"Arbitration Failed: {res.get('error')}. Detail: {res.get('arbitration_reasoning')}"
             return
 
         is_liable = bool(res.get("is_tenant_liable", False))
         pct = int(res.get("deduction_percentage", 0))
         reasoning = str(res.get("arbitration_reasoning", "AI Arbitration verdict resolved."))
 
-        self.escrow_is_tenant_liable[escrow_id] = is_liable
-        self.escrow_deduction_percentage[escrow_id] = pct
-        self.escrow_arbitration_reasoning[escrow_id] = reasoning
+        self.escrow_is_tenant_liable[eid_str] = is_liable
+        self.escrow_deduction_percentage[eid_str] = bigint(pct)
+        self.escrow_arbitration_reasoning[eid_str] = reasoning
 
-        amount = int(self.escrow_amount.get(escrow_id, 0))
-        if amount <= 0:
+        amount = self.escrow_amount.get(eid_str, bigint(0))
+        if amount <= bigint(0):
             raise UserError("No funds found in the escrow pool.")
 
         # Reentrancy Protection
-        self.escrow_amount[escrow_id] = 0
+        self.escrow_amount[eid_str] = bigint(0)
 
         # Determine split
         if not is_liable:
-            landlord_share = 0
+            landlord_share = bigint(0)
             tenant_share = amount
-            self.escrow_status[escrow_id] = "RESOLVED_REFUNDED"
+            self.escrow_status[eid_str] = "RESOLVED_REFUNDED"
         else:
             if pct < 0: pct = 0
             if pct > 100: pct = 100
-            landlord_share = (amount * pct) // 100
+            landlord_share = (amount * bigint(pct)) // bigint(100)
             tenant_share = amount - landlord_share
-            self.escrow_status[escrow_id] = "RESOLVED_SPLIT"
+            self.escrow_status[eid_str] = "RESOLVED_SPLIT"
 
         # Disburse funds
-        tenant = self.escrow_tenant.get(escrow_id, Address("0x0000000000000000000000000000000000000000"))
-        landlord = self.escrow_landlord.get(escrow_id, Address("0x0000000000000000000000000000000000000000"))
-
-        if tenant_share > 0:
+        if tenant_share > bigint(0):
             other_tenant = gl.get_contract_at(tenant)
-            other_tenant.emit_transfer(value=u256(tenant_share))
+            try:
+                other_tenant.emit_transfer(value=bigint(tenant_share))
+            except Exception:
+                pass
 
-        if landlord_share > 0:
+        if landlord_share > bigint(0):
             other_landlord = gl.get_contract_at(landlord)
-            other_landlord.emit_transfer(value=u256(landlord_share))
+            try:
+                other_landlord.emit_transfer(value=bigint(landlord_share))
+            except Exception:
+                pass
 
-    # ═══════════════════════════════════════════════════════════════════
+    # -------------------------------------------------------------------
     # READ-ONLY VIEW METHODS
-    # ═══════════════════════════════════════════════════════════════════
+    # -------------------------------------------------------------------
     @gl.public.view
     def get_escrow(self, escrow_id: int) -> str:
         """
         Returns a JSON-serialized representation of an escrow deposit.
         """
-        if escrow_id < 0 or escrow_id >= int(self.escrows_count):
+        eid_str = str(escrow_id)
+        if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
             return "{}"
 
-        tenant = self.escrow_tenant.get(escrow_id, Address("0x0000000000000000000000000000000000000000"))
-        landlord = self.escrow_landlord.get(escrow_id, Address("0x0000000000000000000000000000000000000000"))
-        amount = int(self.escrow_amount.get(escrow_id, 0))
-        status = self.escrow_status.get(escrow_id, "ACTIVE")
-        evidence = self.escrow_evidence_url.get(escrow_id, "")
-        is_liable = bool(self.escrow_is_tenant_liable.get(escrow_id, False))
-        pct = int(self.escrow_deduction_percentage.get(escrow_id, 0))
-        reasoning = self.escrow_arbitration_reasoning.get(escrow_id, "")
+        tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
+        landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
+        amount = self.escrow_amount.get(eid_str, bigint(0))
+        status = self.escrow_status.get(eid_str, "ACTIVE")
+        evidence = self.escrow_evidence_url.get(eid_str, "")
+        is_liable = bool(self.escrow_is_tenant_liable.get(eid_str, False))
+        pct = int(self.escrow_deduction_percentage.get(eid_str, bigint(0)))
+        reasoning = self.escrow_arbitration_reasoning.get(eid_str, "")
 
         return json.dumps({
             "id": escrow_id,
             "tenant": str(tenant),
             "landlord": str(landlord),
-            "amount": amount,
+            "amount": int(amount),
             "status": status,
             "evidence_url": evidence,
             "is_tenant_liable": is_liable,

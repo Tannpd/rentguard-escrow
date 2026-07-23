@@ -405,74 +405,124 @@ export default function App() {
                               )}
                             </div>
 
-                            {/* Tenant Actions: Dispute or Voluntary Release 100% */}
-                            {address.toLowerCase() === selectedEscrow.tenant.toLowerCase() && (
-                              <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '20px' }}>
+                             {/* Actions for Tenant and Landlord */}
+                             {(address.toLowerCase() === selectedEscrow.tenant.toLowerCase() || address.toLowerCase() === selectedEscrow.landlord.toLowerCase()) ? (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                                 
-                                {/* DISPUTE BOX */}
+                                {/* DISPUTE & ARBITRATION EVIDENCE / COUNTER-EVIDENCE SUBMISSION BOX */}
                                 <div style={{ background: 'rgba(239, 68, 68, 0.05)', border: '1px dashed var(--court-red)', borderRadius: '8px', padding: '20px' }}>
                                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
                                     <AlertTriangle size={18} color="var(--court-red)" />
                                     <h4 style={{ fontFamily: 'var(--font-typewriter)', color: 'var(--court-red)', fontSize: '14px', margin: 0 }}>
-                                      TRIGGER FORENSIC ARBITRATION DISPUTE
+                                      SUBMIT EVIDENCE / COUNTER-EVIDENCE & TRIGGER ARBITRATION
                                     </h4>
                                   </div>
-                                  <p style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '18px', marginBottom: '16px' }}>
-                                    If the landlord claims unjustified deductions, submit a URL (e.g. a shared document or Gist containing details of the dispute, move-in/move-out evidence, and receipts). GenLayer's AI will parse it and issue a binding split verdict.
+                                  <p style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '18px', marginBottom: '12px' }}>
+                                    {address.toLowerCase() === selectedEscrow.landlord.toLowerCase()
+                                      ? "As the Landlord, submit itemized damage reports or counter-evidence. GenLayer's AI will parse claims under real estate common law to decide fair split."
+                                      : "As the Tenant, submit move-out inspection logs or wear-and-tear evidence. GenLayer's AI will parse claims under real estate common law."}
                                   </p>
+
+                                  {/* QUICK TEST FILL BUTTONS */}
+                                  <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+                                    <button
+                                      type="button"
+                                      style={{
+                                        background: 'rgba(34, 197, 94, 0.15)',
+                                        border: '1px solid rgba(34, 197, 94, 0.4)',
+                                        color: 'var(--verified-green)',
+                                        fontSize: '11px',
+                                        padding: '4px 8px',
+                                        borderRadius: '4px',
+                                        cursor: 'pointer',
+                                        fontFamily: 'var(--font-monospace)'
+                                      }}
+                                      onClick={() => setEvidenceUrlInput('https://rentguard-escrow.vercel.app/mock_evidence_wear_and_tear.txt')}
+                                    >
+                                      + Fill Wear & Tear Evidence (Refund Tenant)
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      style={{
+                                        background: 'rgba(239, 68, 68, 0.15)',
+                                        border: '1px solid rgba(239, 68, 68, 0.4)',
+                                        color: 'var(--court-red)',
+                                        fontSize: '11px',
+                                        padding: '4px 8px',
+                                        borderRadius: '4px',
+                                        cursor: 'pointer',
+                                        fontFamily: 'var(--font-monospace)'
+                                      }}
+                                      onClick={() => setEvidenceUrlInput('https://rentguard-escrow.vercel.app/mock_evidence_actual_damage.txt')}
+                                    >
+                                      + Fill Landlord Counter-Evidence (Actual Damage Split)
+                                    </button>
+                                  </div>
+
                                   <form onSubmit={handleOpenDispute} style={{ display: 'flex', gap: '10px' }}>
                                     <input 
-                                      type="url" 
-                                      placeholder="https://gist.github.com/tenant/evidence" 
-                                      value={evidenceUrlInput}
+                                      type="text" 
+                                      placeholder="https://rentguard-escrow.vercel.app/mock_evidence_wear_and_tear.txt" 
+                                      value={evidenceUrlInput || 'https://rentguard-escrow.vercel.app/mock_evidence_wear_and_tear.txt'}
                                       onChange={(e) => setEvidenceUrlInput(e.target.value)}
                                       className="contract-input"
                                       style={{ flexGrow: 1, color: 'var(--text-dark)' }}
                                       required
                                     />
-                                    <button type="submit" className="dossier-btn dossier-btn-danger">
-                                      OPEN DISPUTE
+                                    <button type="submit" className="dossier-btn dossier-btn-danger" disabled={loading}>
+                                      {loading ? 'ARBITRATING...' : 'TRIGGER ARBITRATION'}
                                     </button>
                                   </form>
                                 </div>
 
-                                {/* VOLUNTARY RELEASE BOX */}
-                                <div style={{ border: '1px solid #cbd5e1', borderRadius: '8px', padding: '20px' }}>
-                                  <h4 style={{ fontFamily: 'var(--font-typewriter)', fontSize: '13px', marginBottom: '8px' }}>
-                                    MUTUAL CONCESSION (RELEASE DEPOSIT TO LANDLORD)
-                                  </h4>
-                                  <p style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '16px' }}>
-                                    If you agree to release 100% of the deposit to the landlord, you can authorize it immediately. This skips AI arbitration.
-                                  </p>
-                                  <button 
-                                    onClick={() => releaseToLandlord(selectedEscrow.id)}
-                                    className="dossier-btn"
-                                    style={{ width: '100%' }}
-                                  >
-                                    MUTUALLY RELEASE 100% TO LANDLORD
-                                  </button>
-                                </div>
-                              </div>
-                            )}
+                                {/* VOLUNTARY ACTIONS */}
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>
+                                  {address.toLowerCase() === selectedEscrow.tenant.toLowerCase() && (
+                                    <div style={{ border: '1px solid #cbd5e1', borderRadius: '8px', padding: '16px' }}>
+                                      <h4 style={{ fontFamily: 'var(--font-typewriter)', fontSize: '12px', marginBottom: '6px' }}>
+                                        RELEASE TO LANDLORD
+                                      </h4>
+                                      <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '12px' }}>
+                                        Mutually disburse 100% deposit to landlord.
+                                      </p>
+                                      <button 
+                                        onClick={() => releaseToLandlord(selectedEscrow.id)}
+                                        className="dossier-btn"
+                                        style={{ width: '100%' }}
+                                        disabled={loading}
+                                      >
+                                        RELEASE 100% TO LANDLORD
+                                      </button>
+                                    </div>
+                                  )}
 
-                            {/* Landlord Actions: Voluntary Refund 100% */}
-                            {address.toLowerCase() === selectedEscrow.landlord.toLowerCase() && (
-                              <div style={{ background: 'rgba(16, 185, 129, 0.05)', border: '1px dashed var(--verified-green)', borderRadius: '8px', padding: '24px', textAlign: 'center' }}>
-                                <h4 style={{ fontFamily: 'var(--font-typewriter)', color: 'var(--verified-green)', fontSize: '15px', marginBottom: '10px' }}>
-                                  REFUND SECURITY DEPOSIT BACK TO TENANT
-                                </h4>
-                                <p style={{ fontSize: '12px', color: 'var(--text-muted)', maxWidth: '500px', margin: '0 auto 20px auto', lineHeight: '18px' }}>
-                                  If there are no damages or you have reached a mutual agreement, you can release 100% of the funds back to the tenant.
-                                </p>
-                                <button 
-                                  onClick={() => releaseToTenant(selectedEscrow.id)}
-                                  className="dossier-btn dossier-btn-success"
-                                  style={{ padding: '12px 30px' }}
-                                >
-                                  REFUND 100% TO TENANT
-                                </button>
+                                  {address.toLowerCase() === selectedEscrow.landlord.toLowerCase() && (
+                                    <div style={{ background: 'rgba(16, 185, 129, 0.05)', border: '1px dashed var(--verified-green)', borderRadius: '8px', padding: '16px' }}>
+                                      <h4 style={{ fontFamily: 'var(--font-typewriter)', color: 'var(--verified-green)', fontSize: '12px', marginBottom: '6px' }}>
+                                        REFUND TO TENANT
+                                      </h4>
+                                      <p style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '12px' }}>
+                                        Voluntarily disburse 100% deposit back to tenant.
+                                      </p>
+                                      <button 
+                                        onClick={() => releaseToTenant(selectedEscrow.id)}
+                                        className="dossier-btn dossier-btn-success"
+                                        style={{ width: '100%' }}
+                                        disabled={loading}
+                                      >
+                                        REFUND 100% TO TENANT
+                                      </button>
+                                    </div>
+                                  )}
+                                </div>
+
                               </div>
-                            )}
+                             ) : (
+                               <div style={{ background: '#f3f4f6', borderRadius: '6px', padding: '16px', textAlign: 'center', fontSize: '13px', color: 'var(--text-muted)' }}>
+                                 Connected wallet is not a tenant or landlord for this escrow.
+                               </div>
+                             )}
                           </div>
                         ) : (
                           <div style={{ background: '#f3f4f6', borderRadius: '6px', padding: '16px', textAlign: 'center', fontSize: '13px', color: 'var(--text-muted)' }}>
