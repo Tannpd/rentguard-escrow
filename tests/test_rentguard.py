@@ -63,9 +63,12 @@ class MockVM:
         return leader_res
 
 class MockContractRef:
-    def __init__(self, addr):
-        self.addr = addr
+    def __init__(self, addr, tracker=None):
+        self.addr = str(addr)
+        self.tracker = tracker
     def emit_transfer(self, value=0):
+        if self.tracker is not None:
+            self.tracker.append({"target": self.addr, "value": int(value)})
         return True
 
 class MockGL:
@@ -74,12 +77,13 @@ class MockGL:
         self.message = MockMessage()
         self.nondet = MockNondet()
         self.vm = MockVM()
+        self.transfers_log = []
         self.public = MagicMock()
         self.public.write = lambda f: f
         self.public.write.payable = lambda f: f
         self.public.view = lambda f: f
     def get_contract_at(self, addr):
-        return MockContractRef(addr)
+        return MockContractRef(addr, self.transfers_log)
 
 class MockAddress:
     def __init__(self, val):
@@ -105,6 +109,7 @@ class TestRentGuard(unittest.TestCase):
     def setUp(self):
         mock_gl.message = MockMessage(sender="0x1111111111111111111111111111111111111111", value=1000000000000000000)
         mock_gl.nondet = MockNondet()
+        mock_gl.transfers_log = []
         self.contract = rentguard.Contract()
 
     def test_reproducible_compilation(self):
@@ -146,6 +151,7 @@ class TestRentGuard(unittest.TestCase):
 
         self.assertEqual(escrow["status"], "RESOLVED_REFUNDED")
         self.assertEqual(escrow["amount"], 0)
+        self.assertTrue(any(t["target"] == "0x1111111111111111111111111111111111111111" and t["value"] == 1500000000000000000 for t in mock_gl.transfers_log))
 
     def test_release_to_landlord_voluntary(self):
         """Verify voluntary release by tenant to landlord."""
@@ -164,6 +170,7 @@ class TestRentGuard(unittest.TestCase):
         self.assertEqual(escrow["status"], "RESOLVED_SPLIT")
         self.assertEqual(escrow["deduction_percentage"], 100)
         self.assertEqual(escrow["amount"], 0)
+        self.assertTrue(any(t["target"] == landlord and t["value"] == 1500000000000000000 for t in mock_gl.transfers_log))
 
     def test_open_dispute_access_control_unauthorized(self):
         """Verify unauthorized caller cannot submit evidence or open dispute."""
@@ -194,6 +201,32 @@ class TestRentGuard(unittest.TestCase):
 
         self.assertIn(escrow["status"], ["RESOLVED_REFUNDED", "RESOLVED_SPLIT"])
 
+    def test_strict_boolean_validation_rejects_string_boolean(self):
+        """Verify string boolean 'false' or 'true' in LLM output is rejected as non-boolean."""
+        tenant = "0x1111111111111111111111111111111111111111"
+        landlord = "0x2222222222222222222222222222222222222222"
+        mock_gl.message = MockMessage(sender=tenant, value=1000000000000000000)
+        self.contract.create_escrow(landlord)
+
+        mock_gl.nondet.web.url_to_content["https://fake-link.com/evidence"] = "Normal report text"
+
+        # LLM returns string "false" instead of boolean false
+        mock_gl.nondet.exec_prompt_responses = [
+            json.dumps({
+                "is_tenant_liable": "false",
+                "deduction_percentage": 0,
+                "arbitration_reasoning": "Fake response with string false"
+            })
+        ]
+
+        self.contract.open_dispute(0, "https://fake-link.com/evidence")
+
+        escrow_json = self.contract.get_escrow(0)
+        escrow = json.loads(escrow_json)
+
+        # Contract MUST fail closed and set status to FAILED
+        self.assertEqual(escrow["status"], "FAILED")
+
     def test_open_dispute_wear_and_tear_refund_tenant(self):
         """Verify wear-and-tear evidence results in 0% deduction and full tenant refund."""
         tenant = "0x1111111111111111111111111111111111111111"
@@ -220,6 +253,7 @@ class TestRentGuard(unittest.TestCase):
         self.assertFalse(escrow["is_tenant_liable"])
         self.assertEqual(escrow["deduction_percentage"], 0)
         self.assertEqual(escrow["status"], "RESOLVED_REFUNDED")
+        self.assertTrue(any(t["target"] == tenant and t["value"] == 1000000000000000000 for t in mock_gl.transfers_log))
 
     def test_open_dispute_actual_damage_split(self):
         """Verify actual damage evidence results in partial deduction split."""
@@ -247,6 +281,8 @@ class TestRentGuard(unittest.TestCase):
         self.assertTrue(escrow["is_tenant_liable"])
         self.assertEqual(escrow["deduction_percentage"], 40)
         self.assertEqual(escrow["status"], "RESOLVED_SPLIT")
+        self.assertTrue(any(t["target"] == tenant and t["value"] == 600000000000000000 for t in mock_gl.transfers_log))
+        self.assertTrue(any(t["target"] == landlord and t["value"] == 400000000000000000 for t in mock_gl.transfers_log))
 
     def test_validator_rerun_scrape_failure_rejects_consensus(self):
         """Verify validator rerun scrape failure returns False and rejects consensus."""

@@ -122,10 +122,7 @@ class Contract(gl.Contract):
 
         tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
         other = gl.get_contract_at(tenant)
-        try:
-            other.emit_transfer(value=bigint(amount))
-        except Exception:
-            pass
+        other.emit_transfer(value=bigint(amount))
 
     # -------------------------------------------------------------------
     # PUBLIC WRITE: VOLUNTARY RELEASE TO LANDLORD (BY TENANT)
@@ -161,10 +158,7 @@ class Contract(gl.Contract):
 
         landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
         other = gl.get_contract_at(landlord)
-        try:
-            other.emit_transfer(value=bigint(amount))
-        except Exception:
-            pass
+        other.emit_transfer(value=bigint(amount))
 
     # -------------------------------------------------------------------
     # PUBLIC WRITE: OPEN DISPUTE & ARBITRATE (AUTHENTICATED LANDLORD/TENANT)
@@ -282,7 +276,18 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
 
             try:
                 parsed = json.loads(cleaned)
-                is_liable = bool(parsed.get("is_tenant_liable", False))
+                raw_liable = parsed.get("is_tenant_liable")
+
+                # STRICT BOOLEAN TYPE VALIDATION (Prevents string "false" coercion to True)
+                if not isinstance(raw_liable, bool):
+                    return json.dumps({
+                        "error": "INVALID_BOOLEAN_TYPE",
+                        "is_tenant_liable": False,
+                        "deduction_percentage": 0,
+                        "arbitration_reasoning": "LLM verdict contained a non-boolean value for is_tenant_liable."
+                    })
+
+                is_liable = raw_liable
                 pct = int(parsed.get("deduction_percentage", 0))
                 reasoning = str(parsed.get("arbitration_reasoning", "No reasoning supplied.")).strip()
 
@@ -308,6 +313,7 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
             """
             Semantic Validator: Enforces "Consensus on a Spectrum".
             Returns False on any leader or validator error to fail closed.
+            Requires strict JSON boolean validation.
             """
             try:
                 if isinstance(leader_result, bytes):
@@ -325,6 +331,11 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
 
             if "error" in leader_data:
                 return False  # Reject consensus on leader error (Fail closed)
+
+            # STRICT BOOLEAN CHECK FOR LEADER RESULT
+            leader_liable_raw = leader_data.get("is_tenant_liable")
+            if not isinstance(leader_liable_raw, bool):
+                return False
 
             validator_raw = leader_fn()
             try:
@@ -344,8 +355,13 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
             if "error" in validator_data:
                 return False  # Reject consensus if validator encountered error
 
-            leader_liable = bool(leader_data.get("is_tenant_liable", False))
-            validator_liable = bool(validator_data.get("is_tenant_liable", False))
+            # STRICT BOOLEAN CHECK FOR VALIDATOR RESULT
+            val_liable_raw = validator_data.get("is_tenant_liable")
+            if not isinstance(val_liable_raw, bool):
+                return False
+
+            leader_liable = leader_liable_raw
+            validator_liable = val_liable_raw
 
             if leader_liable != validator_liable:
                 return False
@@ -379,7 +395,14 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
             self.escrow_arbitration_reasoning[eid_str] = f"Arbitration Failed: {res.get('error')}. Detail: {res.get('arbitration_reasoning')}"
             return
 
-        is_liable = bool(res.get("is_tenant_liable", False))
+        # STRICT SETTLEMENT PATH BOOLEAN VALIDATION
+        settle_liable_raw = res.get("is_tenant_liable")
+        if not isinstance(settle_liable_raw, bool):
+            self.escrow_status[eid_str] = "FAILED"
+            self.escrow_arbitration_reasoning[eid_str] = "Arbitration Failed: Invalid non-boolean value for is_tenant_liable in settlement path."
+            return
+
+        is_liable = settle_liable_raw
         pct = int(res.get("deduction_percentage", 0))
         reasoning = str(res.get("arbitration_reasoning", "AI Arbitration verdict resolved."))
 
@@ -406,20 +429,14 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
             tenant_share = amount - landlord_share
             self.escrow_status[eid_str] = "RESOLVED_SPLIT"
 
-        # Disburse funds
+        # Disburse funds without suppressing failed transfer errors
         if tenant_share > bigint(0):
             other_tenant = gl.get_contract_at(tenant)
-            try:
-                other_tenant.emit_transfer(value=bigint(tenant_share))
-            except Exception:
-                pass
+            other_tenant.emit_transfer(value=bigint(tenant_share))
 
         if landlord_share > bigint(0):
             other_landlord = gl.get_contract_at(landlord)
-            try:
-                other_landlord.emit_transfer(value=bigint(landlord_share))
-            except Exception:
-                pass
+            other_landlord.emit_transfer(value=bigint(landlord_share))
 
     # -------------------------------------------------------------------
     # READ-ONLY VIEW METHODS
