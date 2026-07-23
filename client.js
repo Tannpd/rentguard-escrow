@@ -2,7 +2,7 @@
 import { createClient } from 'genlayer-js';
 import { studionet } from 'genlayer-js/chains';
 
-const CONTRACT_ADDRESS = "0xE833EBb2323f40b8954562ACa2d58eEE13ac136a";
+const CONTRACT_ADDRESS = "0xbFd65fdcD592f9BcD1D5d57f938453b79Bb71789";
 
 export async function getEscrowsCount() {
   const client = createClient({ chain: studionet });
