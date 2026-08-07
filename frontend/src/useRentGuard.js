@@ -149,8 +149,8 @@ export function useRentGuard() {
     }
   }, []);
 
-  // Create Escrow (Lock GEN and set landlord)
-  const createEscrow = async (landlordAddress, depositAmt) => {
+  // Create Escrow (Lock GEN, landlord address, and agreed lease terms)
+  const createEscrow = async (landlordAddress, depositAmt, leaseTermsUrl = '') => {
     if (!glAccount || !CONTRACT_ADDRESS) {
       throw new Error('Wallet not connected');
     }
@@ -166,7 +166,7 @@ export function useRentGuard() {
       const hash = await client.writeContract({
         address: CONTRACT_ADDRESS,
         functionName: 'create_escrow',
-        args: [landlordAddress.trim()],
+        args: [landlordAddress.trim(), leaseTermsUrl.trim()],
         value: valueWei,
       });
       
@@ -186,6 +186,90 @@ export function useRentGuard() {
       return receipt;
     } catch (err) {
       console.error('Escrow creation failed:', err);
+      setError(err.message || 'Transaction failed');
+      setTxStatus('Failed');
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Submit Counter-Evidence (Landlord or Tenant challenges claim)
+  const submitCounterEvidence = async (escrowId, counterEvidenceUrl) => {
+    if (!glAccount || !CONTRACT_ADDRESS) {
+      throw new Error('Wallet not connected');
+    }
+    setLoading(true);
+    setError('');
+    setTxHash('');
+    setTxStatus(`Attaching counter-evidence for escrow #${escrowId}...`);
+
+    try {
+      const client = getWriteClient(glAccount);
+      const hash = await client.writeContract({
+        address: CONTRACT_ADDRESS,
+        functionName: 'submit_counter_evidence',
+        args: [Number(escrowId), counterEvidenceUrl.trim()],
+      });
+      
+      setTxHash(hash);
+      setTxStatus('Submitting counter-evidence challenge to contract state...');
+
+      const receipt = await client.waitForTransactionReceipt({ hash });
+      
+      const leaderReceipt = receipt.consensus_data?.leader_receipt?.[0];
+      if (leaderReceipt && leaderReceipt.execution_result === 'ERROR') {
+        const errorMsg = leaderReceipt.genvm_result?.stderr || 'Contract execution error';
+        throw new Error(errorMsg);
+      }
+
+      setTxStatus('Success! Counter-evidence attached.');
+      await fetchEscrowsState();
+      return receipt;
+    } catch (err) {
+      console.error('Counter-evidence submission failed:', err);
+      setError(err.message || 'Transaction failed');
+      setTxStatus('Failed');
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Reclaim Timed Out Deposit (Timeout recovery path)
+  const reclaimTimedOutDeposit = async (escrowId) => {
+    if (!glAccount || !CONTRACT_ADDRESS) {
+      throw new Error('Wallet not connected');
+    }
+    setLoading(true);
+    setError('');
+    setTxHash('');
+    setTxStatus(`Reclaiming locked deposit via timeout recovery path for escrow #${escrowId}...`);
+
+    try {
+      const client = getWriteClient(glAccount);
+      const hash = await client.writeContract({
+        address: CONTRACT_ADDRESS,
+        functionName: 'reclaim_timed_out_deposit',
+        args: [Number(escrowId)],
+      });
+      
+      setTxHash(hash);
+      setTxStatus('Executing timeout recovery path...');
+
+      const receipt = await client.waitForTransactionReceipt({ hash });
+      
+      const leaderReceipt = receipt.consensus_data?.leader_receipt?.[0];
+      if (leaderReceipt && leaderReceipt.execution_result === 'ERROR') {
+        const errorMsg = leaderReceipt.genvm_result?.stderr || 'Contract execution error';
+        throw new Error(errorMsg);
+      }
+
+      setTxStatus('Success! Security deposit reclaimed.');
+      await fetchEscrowsState();
+      return receipt;
+    } catch (err) {
+      console.error('Timeout reclaim failed:', err);
       setError(err.message || 'Transaction failed');
       setTxStatus('Failed');
       throw err;
@@ -279,7 +363,7 @@ export function useRentGuard() {
   };
 
   // Open Dispute (AI Real Estate Arbitration)
-  const openDispute = async (escrowId, evidenceUrl) => {
+  const openDispute = async (escrowId, evidenceUrl, counterEvidenceUrl = '') => {
     if (!glAccount || !CONTRACT_ADDRESS) {
       throw new Error('Wallet not connected');
     }
@@ -293,7 +377,7 @@ export function useRentGuard() {
       const hash = await client.writeContract({
         address: CONTRACT_ADDRESS,
         functionName: 'open_dispute',
-        args: [Number(escrowId), evidenceUrl.trim()],
+        args: [Number(escrowId), evidenceUrl.trim(), counterEvidenceUrl.trim()],
       });
       
       setTxHash(hash);
@@ -339,6 +423,8 @@ export function useRentGuard() {
     connectWallet,
     fetchEscrowsState,
     createEscrow,
+    submitCounterEvidence,
+    reclaimTimedOutDeposit,
     releaseToTenant,
     releaseToLandlord,
     openDispute,

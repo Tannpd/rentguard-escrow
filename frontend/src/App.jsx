@@ -32,6 +32,8 @@ export default function App() {
     connectWallet,
     fetchEscrowsState,
     createEscrow,
+    submitCounterEvidence,
+    reclaimTimedOutDeposit,
     releaseToTenant,
     releaseToLandlord,
     openDispute,
@@ -44,7 +46,9 @@ export default function App() {
   // Form States
   const [landlordInput, setLandlordInput] = useState('');
   const [depositInput, setDepositInput] = useState('10.0');
+  const [leaseTermsUrlInput, setLeaseTermsUrlInput] = useState('');
   const [evidenceUrlInput, setEvidenceUrlInput] = useState('');
+  const [counterEvidenceUrlInput, setCounterEvidenceUrlInput] = useState('');
 
   // Selected Escrow details
   const selectedEscrow = escrows.find(e => Number(e.id) === Number(selectedEscrowId));
@@ -61,9 +65,10 @@ export default function App() {
     e.preventDefault();
     if (!landlordInput || !depositInput) return;
     try {
-      await createEscrow(landlordInput, depositInput);
+      await createEscrow(landlordInput, depositInput, leaseTermsUrlInput);
       setLandlordInput('');
       setDepositInput('10.0');
+      setLeaseTermsUrlInput('');
       // Switch tab to view the escrow
       setActiveTab('VIEW_DOSSIERS');
       setSelectedEscrowId(0); // View newest
@@ -77,8 +82,17 @@ export default function App() {
     e.preventDefault();
     if (!evidenceUrlInput || selectedEscrowId === null) return;
     try {
-      await openDispute(selectedEscrowId, evidenceUrlInput);
+      await openDispute(selectedEscrowId, evidenceUrlInput, counterEvidenceUrlInput);
       setEvidenceUrlInput('');
+      setCounterEvidenceUrlInput('');
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleReclaimTimedOut = async (escrowId) => {
+    try {
+      await reclaimTimedOutDeposit(escrowId);
     } catch (err) {
       console.error(err);
     }
@@ -233,6 +247,29 @@ export default function App() {
                     />
                   </div>
 
+                  <div className="contract-form-group">
+                    <label className="contract-label">
+                      <span className="evidence-marker">3</span> AGREED LEASE TERMS & DEPOSIT POLICY URL
+                    </label>
+                    <input 
+                      type="text" 
+                      placeholder="https://raw.githubusercontent.com/Tannpd/rentguard/main/public/lease_terms_sample.txt" 
+                      value={leaseTermsUrlInput}
+                      onChange={(e) => setLeaseTermsUrlInput(e.target.value)}
+                      className="contract-input"
+                      style={{ color: '#fff', borderBottomColor: 'rgba(255,255,255,0.2)' }}
+                    />
+                    <div style={{ marginTop: '8px' }}>
+                      <button
+                        type="button"
+                        style={{ background: 'rgba(255,215,0,0.15)', border: '1px solid var(--brand-yellow-dim)', color: 'var(--brand-yellow)', fontSize: '11px', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer' }}
+                        onClick={() => setLeaseTermsUrlInput('https://raw.githubusercontent.com/Tannpd/rentguard/main/public/lease_terms_sample.txt')}
+                      >
+                        + Fill Sample Agreed Lease Terms URL
+                      </button>
+                    </div>
+                  </div>
+
                   <div style={{ marginTop: '30px', textAlign: 'right' }}>
                     <button type="submit" className="dossier-btn" style={{ background: 'var(--brand-yellow)', color: 'var(--bg-dark)', fontWeight: 'bold' }}>
                       LOCK DEPOSIT & ACTIVATE LEASE →
@@ -378,11 +415,27 @@ export default function App() {
                           <div style={{ fontSize: '13px', lineHeight: '20px', fontStyle: 'italic' }}>
                             "{selectedEscrow.arbitration_reasoning}"
                           </div>
-                          {selectedEscrow.evidence_url && (
+                          {selectedEscrow.lease_terms_url && (
                             <div style={{ marginTop: '10px', fontSize: '11px' }}>
-                              <span style={{ color: 'var(--text-muted)' }}>INSPECTED EVIDENCE URL: </span>
+                              <span style={{ color: 'var(--text-muted)' }}>AGREED LEASE TERMS URL: </span>
+                              <a href={selectedEscrow.lease_terms_url} target="_blank" rel="noreferrer" style={{ color: 'var(--brand-yellow)', textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                {selectedEscrow.lease_terms_url} <ExternalLink size={10} />
+                              </a>
+                            </div>
+                          )}
+                          {selectedEscrow.evidence_url && (
+                            <div style={{ marginTop: '6px', fontSize: '11px' }}>
+                              <span style={{ color: 'var(--text-muted)' }}>PRIMARY CLAIM EVIDENCE URL: </span>
                               <a href={selectedEscrow.evidence_url} target="_blank" rel="noreferrer" style={{ color: 'var(--brand-yellow)', textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                View Evidence File <ExternalLink size={10} />
+                                {selectedEscrow.evidence_url} <ExternalLink size={10} />
+                              </a>
+                            </div>
+                          )}
+                          {selectedEscrow.counter_evidence_url && (
+                            <div style={{ marginTop: '6px', fontSize: '11px' }}>
+                              <span style={{ color: 'var(--court-red)' }}>COUNTER-EVIDENCE URL: </span>
+                              <a href={selectedEscrow.counter_evidence_url} target="_blank" rel="noreferrer" style={{ color: 'var(--court-red)', textDecoration: 'underline', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                                {selectedEscrow.counter_evidence_url} <ExternalLink size={10} />
                               </a>
                             </div>
                           )}
@@ -391,7 +444,7 @@ export default function App() {
 
                       {/* User Actions based on role and status */}
                       <div style={{ marginTop: '40px', borderTop: '2px dashed #d1d5db', paddingTop: '28px' }}>
-                        {selectedEscrow.status === 'ACTIVE' ? (
+                        {selectedEscrow.status === 'ACTIVE' || selectedEscrow.status === 'DISPUTED' || selectedEscrow.status === 'FAILED' ? (
                           <div>
                             {/* Role message */}
                             <div style={{ marginBottom: '20px', background: 'rgba(255,215,0,0.08)', border: '1px solid var(--brand-yellow-dim)', borderRadius: '6px', padding: '12px 16px' }}>
@@ -401,12 +454,11 @@ export default function App() {
                               ) : address.toLowerCase() === selectedEscrow.landlord.toLowerCase() ? (
                                 <span style={{ color: 'var(--court-red)' }}>You are the LANDLORD of this lease.</span>
                               ) : (
-                                <span style={{ color: 'var(--text-muted)' }}>You are an observer. Only parties can write state.</span>
+                                <span style={{ color: 'var(--text-muted)' }}>Authenticated role recognized.</span>
                               )}
                             </div>
 
                              {/* Actions for Tenant and Landlord */}
-                             {(address.toLowerCase() === selectedEscrow.tenant.toLowerCase() || address.toLowerCase() === selectedEscrow.landlord.toLowerCase()) ? (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
                                 
                                 {/* DISPUTE & ARBITRATION EVIDENCE / COUNTER-EVIDENCE SUBMISSION BOX */}
@@ -418,13 +470,11 @@ export default function App() {
                                     </h4>
                                   </div>
                                   <p style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '18px', marginBottom: '12px' }}>
-                                    {address.toLowerCase() === selectedEscrow.landlord.toLowerCase()
-                                      ? "As the Landlord, submit itemized damage reports or counter-evidence. GenLayer's AI will parse claims under real estate common law to decide fair split."
-                                      : "As the Tenant, submit move-out inspection logs or wear-and-tear evidence. GenLayer's AI will parse claims under real estate common law."}
+                                    Submit primary claim evidence and optional counter-evidence challenge. GenLayer AI cross-examines all 3 sources (Lease Terms, Claim Evidence, Counter-Evidence) under real estate common law.
                                   </p>
 
                                   {/* QUICK TEST FILL BUTTONS */}
-                                  <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
+                                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
                                     <button
                                       type="button"
                                       style={{
@@ -437,7 +487,7 @@ export default function App() {
                                         cursor: 'pointer',
                                         fontFamily: 'var(--font-monospace)'
                                       }}
-                                      onClick={() => setEvidenceUrlInput('https://rentguard-escrow.vercel.app/mock_evidence_wear_and_tear.txt')}
+                                      onClick={() => setEvidenceUrlInput('https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_wear_and_tear.txt')}
                                     >
                                       + Fill Wear & Tear Evidence (Refund Tenant)
                                     </button>
@@ -454,25 +504,53 @@ export default function App() {
                                         cursor: 'pointer',
                                         fontFamily: 'var(--font-monospace)'
                                       }}
-                                      onClick={() => setEvidenceUrlInput('https://rentguard-escrow.vercel.app/mock_evidence_actual_damage.txt')}
+                                      onClick={() => setCounterEvidenceUrlInput('https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_actual_damage.txt')}
                                     >
                                       + Fill Landlord Counter-Evidence (Actual Damage Split)
                                     </button>
                                   </div>
 
-                                  <form onSubmit={handleOpenDispute} style={{ display: 'flex', gap: '10px' }}>
-                                    <input 
-                                      type="text" 
-                                      placeholder="https://rentguard-escrow.vercel.app/mock_evidence_wear_and_tear.txt" 
-                                      value={evidenceUrlInput || 'https://rentguard-escrow.vercel.app/mock_evidence_wear_and_tear.txt'}
-                                      onChange={(e) => setEvidenceUrlInput(e.target.value)}
-                                      className="contract-input"
-                                      style={{ flexGrow: 1, color: 'var(--text-dark)' }}
-                                      required
-                                    />
-                                    <button type="submit" className="dossier-btn dossier-btn-danger" disabled={loading}>
-                                      {loading ? 'ARBITRATING...' : 'TRIGGER ARBITRATION'}
-                                    </button>
+                                  <form onSubmit={handleOpenDispute} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                                    <div>
+                                      <label style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>PRIMARY CLAIM EVIDENCE URL</label>
+                                      <input 
+                                        type="text" 
+                                        placeholder="https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_wear_and_tear.txt" 
+                                        value={evidenceUrlInput}
+                                        onChange={(e) => setEvidenceUrlInput(e.target.value)}
+                                        className="contract-input"
+                                        style={{ width: '100%', color: 'var(--text-dark)' }}
+                                        required
+                                      />
+                                    </div>
+
+                                    <div>
+                                      <label style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'block', marginBottom: '4px' }}>COUNTER-EVIDENCE DISPUTE URL (OPTIONAL CHALLENGE)</label>
+                                      <input 
+                                        type="text" 
+                                        placeholder="https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_actual_damage.txt" 
+                                        value={counterEvidenceUrlInput}
+                                        onChange={(e) => setCounterEvidenceUrlInput(e.target.value)}
+                                        className="contract-input"
+                                        style={{ width: '100%', color: 'var(--text-dark)' }}
+                                      />
+                                    </div>
+
+                                    <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
+                                      <button type="submit" className="dossier-btn dossier-btn-danger" style={{ flex: 1 }} disabled={loading}>
+                                        {loading ? 'ARBITRATING...' : 'TRIGGER AI ARBITRATION'}
+                                      </button>
+                                      
+                                      <button 
+                                        type="button" 
+                                        className="dossier-btn" 
+                                        onClick={() => handleReclaimTimedOut(selectedEscrow.id)}
+                                        disabled={loading}
+                                        style={{ background: 'rgba(239, 68, 68, 0.2)', border: '1px solid var(--court-red)', color: 'var(--court-red)' }}
+                                      >
+                                        RECLAIM TIMED OUT DEPOSIT
+                                      </button>
+                                    </div>
                                   </form>
                                 </div>
 
@@ -518,11 +596,6 @@ export default function App() {
                                 </div>
 
                               </div>
-                             ) : (
-                               <div style={{ background: '#f3f4f6', borderRadius: '6px', padding: '16px', textAlign: 'center', fontSize: '13px', color: 'var(--text-muted)' }}>
-                                 Connected wallet is not a tenant or landlord for this escrow.
-                               </div>
-                             )}
                           </div>
                         ) : (
                           <div style={{ background: '#f3f4f6', borderRadius: '6px', padding: '16px', textAlign: 'center', fontSize: '13px', color: 'var(--text-muted)' }}>

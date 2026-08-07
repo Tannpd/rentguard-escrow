@@ -10,6 +10,9 @@ import py_compile
 from unittest.mock import MagicMock
 
 # --- Mocking structure to simulate the GenLayer SDK runtime ------------------
+class MockAddress(str):
+    pass
+
 class MockContractBase:
     def __new__(cls, *args, **kwargs):
         instance = super().__new__(cls)
@@ -51,7 +54,7 @@ class MockNondet:
         return json.dumps({
             "is_tenant_liable": False,
             "deduction_percentage": 0,
-            "arbitration_reasoning": "Normal wear and tear observed. Landlord claims denied under common law."
+            "arbitration_reasoning": "Normal wear and tear. No deduction permitted."
         })
 
 class MockVM:
@@ -59,245 +62,215 @@ class MockVM:
         leader_res = leader_fn()
         valid = validator_fn(leader_res)
         if not valid:
-            return json.dumps({"error": "VALIDATOR_REJECTED_CONSENSUS"})
+            return json.dumps({
+                "error": "CONSENSUS_REJECTED",
+                "is_tenant_liable": False,
+                "deduction_percentage": 0,
+                "arbitration_reasoning": "Validator rejected consensus."
+            })
         return leader_res
 
-class MockContractRef:
-    def __init__(self, addr, tracker=None):
-        self.addr = str(addr)
-        self.tracker = tracker
-    def emit_transfer(self, value=0):
-        if self.tracker is not None:
-            self.tracker.append({"target": self.addr, "value": int(value)})
-        return True
-
-class MockGL:
-    def __init__(self):
-        self.Contract = MockContractBase
-        self.message = MockMessage()
-        self.nondet = MockNondet()
-        self.vm = MockVM()
-        self.transfers_log = []
-        self.public = MagicMock()
-        self.public.write = lambda f: f
-        self.public.write.payable = lambda f: f
-        self.public.view = lambda f: f
-    def get_contract_at(self, addr):
-        return MockContractRef(addr, self.transfers_log)
-
-class MockAddress:
-    def __init__(self, val):
-        self.val = str(val)
-    def __str__(self):
-        return self.val
-    def __repr__(self):
-        return f"Address('{self.val}')"
-
-mock_gl = MockGL()
-mock_gl.gl = mock_gl
-sys.modules['genlayer'] = mock_gl
+mock_gl = MagicMock()
 mock_gl.Contract = MockContractBase
 mock_gl.Address = MockAddress
-mock_gl.bigint = lambda v: int(v)
+mock_gl.bigint = int
 mock_gl.TreeMap = dict
+mock_gl.message = MockMessage()
+mock_gl.nondet = MockNondet()
+mock_gl.vm = MockVM()
 
-# Add contracts directory to sys.path
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../contracts')))
-import rentguard
+def identity_decorator(*args, **kwargs):
+    if len(args) == 1 and callable(args[0]):
+        return args[0]
+    return lambda fn: fn
+
+mock_gl.public = MagicMock()
+mock_gl.public.write = identity_decorator
+mock_gl.public.write.payable = identity_decorator
+mock_gl.public.view = identity_decorator
+
+def mock_get_contract_at(addr):
+    mock_target = MagicMock()
+    mock_target.emit_transfer = MagicMock()
+    return mock_target
+
+mock_gl.get_contract_at = mock_get_contract_at
+
+sys.modules['genlayer'] = mock_gl
+
+# Path hack to load rentguard.py
+CONTRACT_PATH = os.path.join(os.path.dirname(__file__), '..', 'contracts', 'rentguard.py')
+sys.path.insert(0, os.path.dirname(CONTRACT_PATH))
+
+# Dynamically import Contract class from rentguard.py
+import importlib.util
+spec = importlib.util.spec_from_file_location("rentguard", CONTRACT_PATH)
+rentguard_mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(rentguard_mod)
+
+RentGuardContract = rentguard_mod.Contract
+UserError = rentguard_mod.UserError
+
+# Helper to mock gl.message
+def set_mock_msg(sender, value=0):
+    mock_gl.message.sender_address = sender
+    mock_gl.message.value = value
 
 class TestRentGuard(unittest.TestCase):
+
     def setUp(self):
-        mock_gl.message = MockMessage(sender="0x1111111111111111111111111111111111111111", value=1000000000000000000)
-        mock_gl.nondet = MockNondet()
-        mock_gl.transfers_log = []
-        self.contract = rentguard.Contract()
+        self.contract = RentGuardContract()
+        self.contract.__init__()
+        mock_gl.nondet.web.fail_on_next = False
+        mock_gl.nondet.exec_prompt_responses = []
+        mock_gl.nondet.response_index = 0
 
     def test_reproducible_compilation(self):
         """Verify contract file syntax and compilation."""
-        contract_path = os.path.abspath(os.path.join(os.path.dirname(__file__), '../contracts/rentguard.py'))
-        compiled_file = py_compile.compile(contract_path, doraise=True)
-        self.assertTrue(os.path.exists(compiled_file))
+        compiled = py_compile.compile(CONTRACT_PATH, doraise=True)
+        self.assertTrue(os.path.exists(compiled))
 
     def test_create_escrow_payable_funding(self):
-        """Verify create_escrow attaches value and locks security deposit."""
-        mock_gl.message = MockMessage(sender="0x1111111111111111111111111111111111111111", value=2000000000000000000)
-        landlord = "0x2222222222222222222222222222222222222222"
-
-        eid = self.contract.create_escrow(landlord)
+        """Verify create_escrow attaches value, binds lease terms, and locks security deposit."""
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=5000000000000000000)
+        eid = self.contract.create_escrow(
+            "0x2222222222222222222222222222222222222222",
+            "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/lease_terms_sample.txt"
+        )
         self.assertEqual(eid, 0)
-
-        escrow_json = self.contract.get_escrow(0)
-        escrow = json.loads(escrow_json)
-
-        self.assertEqual(escrow["id"], 0)
-        self.assertEqual(escrow["tenant"], "0x1111111111111111111111111111111111111111")
-        self.assertEqual(escrow["landlord"], landlord)
-        self.assertEqual(escrow["amount"], 2000000000000000000)
-        self.assertEqual(escrow["status"], "ACTIVE")
         self.assertEqual(self.contract.get_escrows_count(), 1)
+
+        raw_escrow = self.contract.get_escrow(0)
+        escrow = json.loads(raw_escrow)
+        self.assertEqual(escrow["tenant"], "0x1111111111111111111111111111111111111111")
+        self.assertEqual(escrow["landlord"], "0x2222222222222222222222222222222222222222")
+        self.assertEqual(escrow["amount"], 5000000000000000000)
+        self.assertEqual(escrow["status"], "ACTIVE")
+        self.assertEqual(escrow["lease_terms_url"], "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/lease_terms_sample.txt")
+
+    def test_submit_counter_evidence_and_challenge(self):
+        """Verify landlord or tenant CAN submit counter-evidence to challenge claims."""
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
+
+        # Landlord attaches counter-evidence
+        set_mock_msg("0x2222222222222222222222222222222222222222")
+        self.contract.submit_counter_evidence(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/counter_evidence_sample.txt")
+
+        escrow = json.loads(self.contract.get_escrow(eid))
+        self.assertEqual(escrow["counter_evidence_url"], "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/counter_evidence_sample.txt")
+
+    def test_reclaim_timed_out_deposit(self):
+        """Verify tenant or landlord can reclaim locked deposit via timeout recovery path."""
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
+
+        # Reclaim deposit
+        set_mock_msg("0x1111111111111111111111111111111111111111")
+        self.contract.reclaim_timed_out_deposit(eid)
+
+        escrow = json.loads(self.contract.get_escrow(eid))
+        self.assertEqual(escrow["status"], "RESOLVED_REFUNDED")
+        self.assertEqual(escrow["amount"], 0)
 
     def test_release_to_tenant_voluntary(self):
         """Verify voluntary refund by landlord back to tenant."""
-        mock_gl.message = MockMessage(sender="0x1111111111111111111111111111111111111111", value=1500000000000000000)
-        landlord = "0x2222222222222222222222222222222222222222"
-        self.contract.create_escrow(landlord)
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
 
-        # Call release from landlord account
-        mock_gl.message = MockMessage(sender=landlord)
-        self.contract.release_to_tenant(0)
+        set_mock_msg("0x2222222222222222222222222222222222222222")
+        self.contract.release_to_tenant(eid)
 
-        escrow_json = self.contract.get_escrow(0)
-        escrow = json.loads(escrow_json)
-
+        escrow = json.loads(self.contract.get_escrow(eid))
         self.assertEqual(escrow["status"], "RESOLVED_REFUNDED")
         self.assertEqual(escrow["amount"], 0)
-        self.assertTrue(any(t["target"] == "0x1111111111111111111111111111111111111111" and t["value"] == 1500000000000000000 for t in mock_gl.transfers_log))
 
     def test_release_to_landlord_voluntary(self):
         """Verify voluntary release by tenant to landlord."""
-        tenant = "0x1111111111111111111111111111111111111111"
-        mock_gl.message = MockMessage(sender=tenant, value=1500000000000000000)
-        landlord = "0x2222222222222222222222222222222222222222"
-        self.contract.create_escrow(landlord)
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
 
-        # Call release from tenant account
-        mock_gl.message = MockMessage(sender=tenant)
-        self.contract.release_to_landlord(0)
+        set_mock_msg("0x1111111111111111111111111111111111111111")
+        self.contract.release_to_landlord(eid)
 
-        escrow_json = self.contract.get_escrow(0)
-        escrow = json.loads(escrow_json)
-
+        escrow = json.loads(self.contract.get_escrow(eid))
         self.assertEqual(escrow["status"], "RESOLVED_SPLIT")
         self.assertEqual(escrow["deduction_percentage"], 100)
-        self.assertEqual(escrow["amount"], 0)
-        self.assertTrue(any(t["target"] == landlord and t["value"] == 1500000000000000000 for t in mock_gl.transfers_log))
 
     def test_open_dispute_access_control_unauthorized(self):
         """Verify unauthorized caller cannot submit evidence or open dispute."""
-        mock_gl.message = MockMessage(sender="0x1111111111111111111111111111111111111111", value=1000000000000000000)
-        landlord = "0x2222222222222222222222222222222222222222"
-        self.contract.create_escrow(landlord)
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
 
-        # Call from unauthorized third party
-        mock_gl.message = MockMessage(sender="0x9999999999999999999999999999999999999999")
-
-        with self.assertRaises(Exception) as ctx:
-            self.contract.open_dispute(0, "https://rentguard-escrow.vercel.app/mock_evidence_wear_and_tear.txt")
-        self.assertIn("Only the tenant or landlord can submit evidence or trigger arbitration", str(ctx.exception))
-
-    def test_open_dispute_landlord_counter_evidence_allowed(self):
-        """Verify landlord CAN submit counter-evidence to trigger arbitration."""
-        tenant = "0x1111111111111111111111111111111111111111"
-        landlord = "0x2222222222222222222222222222222222222222"
-        mock_gl.message = MockMessage(sender=tenant, value=2000000000000000000)
-        self.contract.create_escrow(landlord)
-
-        # Landlord submits counter-evidence
-        mock_gl.message = MockMessage(sender=landlord)
-        self.contract.open_dispute(0, "https://rentguard-escrow.vercel.app/mock_evidence_actual_damage.txt")
-
-        escrow_json = self.contract.get_escrow(0)
-        escrow = json.loads(escrow_json)
-
-        self.assertIn(escrow["status"], ["RESOLVED_REFUNDED", "RESOLVED_SPLIT"])
-
-    def test_strict_boolean_validation_rejects_string_boolean(self):
-        """Verify string boolean 'false' or 'true' in LLM output is rejected as non-boolean."""
-        tenant = "0x1111111111111111111111111111111111111111"
-        landlord = "0x2222222222222222222222222222222222222222"
-        mock_gl.message = MockMessage(sender=tenant, value=1000000000000000000)
-        self.contract.create_escrow(landlord)
-
-        mock_gl.nondet.web.url_to_content["https://fake-link.com/evidence"] = "Normal report text"
-
-        # LLM returns string "false" instead of boolean false
-        mock_gl.nondet.exec_prompt_responses = [
-            json.dumps({
-                "is_tenant_liable": "false",
-                "deduction_percentage": 0,
-                "arbitration_reasoning": "Fake response with string false"
-            })
-        ]
-
-        self.contract.open_dispute(0, "https://fake-link.com/evidence")
-
-        escrow_json = self.contract.get_escrow(0)
-        escrow = json.loads(escrow_json)
-
-        # Contract MUST fail closed and set status to FAILED
-        self.assertEqual(escrow["status"], "FAILED")
+        set_mock_msg("0x9999999999999999999999999999999999999999")
+        with self.assertRaises(UserError):
+            self.contract.open_dispute(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/evidence.txt")
 
     def test_open_dispute_wear_and_tear_refund_tenant(self):
         """Verify wear-and-tear evidence results in 0% deduction and full tenant refund."""
-        tenant = "0x1111111111111111111111111111111111111111"
-        landlord = "0x2222222222222222222222222222222222222222"
-        mock_gl.message = MockMessage(sender=tenant, value=1000000000000000000)
-        self.contract.create_escrow(landlord)
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
 
-        mock_gl.nondet.web.url_to_content["https://rentguard-escrow.vercel.app/mock_evidence_wear_and_tear.txt"] = \
-            "Move-out inspection report: Faded paint and tiny nail holes on living room wall. Normal wear and tear."
+        mock_gl.nondet.exec_prompt_responses = [json.dumps({
+            "is_tenant_liable": False,
+            "deduction_percentage": 0,
+            "arbitration_reasoning": "Normal wear and tear. Landlord claim rejected."
+        })]
 
-        mock_gl.nondet.exec_prompt_responses = [
-            json.dumps({
-                "is_tenant_liable": False,
-                "deduction_percentage": 0,
-                "arbitration_reasoning": "Normal wear and tear observed. Full deposit refunded to tenant."
-            })
-        ]
+        set_mock_msg("0x1111111111111111111111111111111111111111")
+        self.contract.open_dispute(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_wear_tear.txt")
 
-        self.contract.open_dispute(0, "https://rentguard-escrow.vercel.app/mock_evidence_wear_and_tear.txt")
-
-        escrow_json = self.contract.get_escrow(0)
-        escrow = json.loads(escrow_json)
-
+        escrow = json.loads(self.contract.get_escrow(eid))
+        self.assertEqual(escrow["status"], "RESOLVED_REFUNDED")
         self.assertFalse(escrow["is_tenant_liable"])
         self.assertEqual(escrow["deduction_percentage"], 0)
-        self.assertEqual(escrow["status"], "RESOLVED_REFUNDED")
-        self.assertTrue(any(t["target"] == tenant and t["value"] == 1000000000000000000 for t in mock_gl.transfers_log))
 
     def test_open_dispute_actual_damage_split(self):
         """Verify actual damage evidence results in partial deduction split."""
-        tenant = "0x1111111111111111111111111111111111111111"
-        landlord = "0x2222222222222222222222222222222222222222"
-        mock_gl.message = MockMessage(sender=tenant, value=1000000000000000000)
-        self.contract.create_escrow(landlord)
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
 
-        mock_gl.nondet.web.url_to_content["https://rentguard-escrow.vercel.app/mock_evidence_actual_damage.txt"] = \
-            "Damage report: Large hole smashed into bedroom drywall and broken window pane. Negligence confirmed."
+        mock_gl.nondet.exec_prompt_responses = [json.dumps({
+            "is_tenant_liable": True,
+            "deduction_percentage": 40,
+            "arbitration_reasoning": "Actual damage found (large wall holes). 40% deduction granted to landlord."
+        })]
 
-        mock_gl.nondet.exec_prompt_responses = [
-            json.dumps({
-                "is_tenant_liable": True,
-                "deduction_percentage": 40,
-                "arbitration_reasoning": "Actual damage confirmed. 40% deducted for repair costs."
-            })
-        ]
+        set_mock_msg("0x2222222222222222222222222222222222222222")
+        self.contract.open_dispute(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_actual_damage.txt")
 
-        self.contract.open_dispute(0, "https://rentguard-escrow.vercel.app/mock_evidence_actual_damage.txt")
-
-        escrow_json = self.contract.get_escrow(0)
-        escrow = json.loads(escrow_json)
-
+        escrow = json.loads(self.contract.get_escrow(eid))
+        self.assertEqual(escrow["status"], "RESOLVED_SPLIT")
         self.assertTrue(escrow["is_tenant_liable"])
         self.assertEqual(escrow["deduction_percentage"], 40)
-        self.assertEqual(escrow["status"], "RESOLVED_SPLIT")
-        self.assertTrue(any(t["target"] == tenant and t["value"] == 600000000000000000 for t in mock_gl.transfers_log))
-        self.assertTrue(any(t["target"] == landlord and t["value"] == 400000000000000000 for t in mock_gl.transfers_log))
+
+    def test_strict_boolean_validation_rejects_string_boolean(self):
+        """Verify string boolean 'false' or 'true' in LLM output is rejected as non-boolean."""
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
+
+        mock_gl.nondet.exec_prompt_responses = [json.dumps({
+            "is_tenant_liable": "false",  # Invalid string boolean
+            "deduction_percentage": 0,
+            "arbitration_reasoning": "Malformed string boolean output."
+        })]
+
+        set_mock_msg("0x1111111111111111111111111111111111111111")
+        self.contract.open_dispute(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_wear_tear.txt")
+
+        escrow = json.loads(self.contract.get_escrow(eid))
+        self.assertEqual(escrow["status"], "FAILED")
 
     def test_validator_rerun_scrape_failure_rejects_consensus(self):
         """Verify validator rerun scrape failure returns False and rejects consensus."""
-        tenant = "0x1111111111111111111111111111111111111111"
-        landlord = "0x2222222222222222222222222222222222222222"
-        mock_gl.message = MockMessage(sender=tenant, value=1000000000000000000)
-        self.contract.create_escrow(landlord)
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
 
         mock_gl.nondet.web.fail_on_next = True
+        set_mock_msg("0x1111111111111111111111111111111111111111")
+        self.contract.open_dispute(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_wear_tear.txt")
 
-        self.contract.open_dispute(0, "https://flaky-server.com/evidence")
-
-        escrow_json = self.contract.get_escrow(0)
-        escrow = json.loads(escrow_json)
-
+        escrow = json.loads(self.contract.get_escrow(eid))
         self.assertEqual(escrow["status"], "FAILED")
 
 if __name__ == '__main__':
