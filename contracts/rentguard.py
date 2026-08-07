@@ -10,6 +10,9 @@ from genlayer import *
 import genlayer as gl
 import json
 
+if not hasattr(gl, 'Contract'):
+    gl.Contract = Contract
+
 class UserError(Exception):
     pass
 
@@ -31,7 +34,7 @@ def to_address(val) -> Address:
             return Address(val)
     return Address(str(val))
 
-class Contract(gl.Contract):
+class Contract(Contract):
     """
     RentGuard Escrow
     ================
