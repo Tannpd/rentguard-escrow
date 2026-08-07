@@ -1,26 +1,13 @@
 # v0.2.16
 # { "Depends": "py-genlayer:1jb45aa8ynh2a9c9xn3b7qqh8sm5q93hwfp7jqmwsfhh8jpz09h6" }
-
-# =============================================================================
-#  rentguard.py - RentGuard Escrow: Decentralized Security Deposit Arbitrator
-#  GenLayer Intelligent Contract (v0.2.16)
-# =============================================================================
-
 from genlayer import *
 import genlayer as gl
 import json
 
-if not hasattr(gl, 'Contract'):
-    gl.Contract = Contract
-
 class UserError(Exception):
     pass
 
-def to_address(val) -> Address:
-    """
-    Ensures input addresses are represented as pure Address structures,
-    protecting against string/int input deserialization issues in GenLayer Studio UI.
-    """
+def to_address(val):
     if isinstance(val, Address):
         return val
     if isinstance(val, int):
@@ -34,7 +21,7 @@ def to_address(val) -> Address:
             return Address(val)
     return Address(str(val))
 
-class Contract(Contract):
+class Contract(gl.Contract):
     """
     RentGuard Escrow
     ================
