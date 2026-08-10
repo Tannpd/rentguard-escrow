@@ -3,11 +3,6 @@
 from genlayer import *
 import json
 
-try:
-    gl
-except NameError:
-    import genlayer as gl
-
 class UserError(Exception):
     pass
 
@@ -32,6 +27,8 @@ class Contract(gl.Contract):
     A smart contract that holds a tenant's security deposit. If a landlord makes
     unjustified deductions (e.g. normal wear-and-tear), the tenant or landlord can submit
     evidence / counter-evidence to trigger AI arbitration under real estate common law.
+    Enforces strict lifecycle guarantees: role-attributed evidence binding, evidence replacement
+    locking upon dispute, and failed-arbitration deposit reclaim protection.
     """
 
     # Monotonic escrow counter
@@ -45,6 +42,8 @@ class Contract(gl.Contract):
     escrow_lease_terms_url:      TreeMap[str, str]
     escrow_claim_evidence_url:   TreeMap[str, str]
     escrow_counter_evidence_url: TreeMap[str, str]
+    escrow_claim_role:           TreeMap[str, str]       # "TENANT", "LANDLORD", or "NONE"
+    escrow_dispute_opened:       TreeMap[str, bool]      # Locks evidence replacement once arbitration commences
     escrow_is_tenant_liable:     TreeMap[str, bool]
     escrow_deduction_percentage: TreeMap[str, bigint]     # 0 to 100
     escrow_arbitration_reasoning:TreeMap[str, str]
@@ -88,6 +87,8 @@ class Contract(gl.Contract):
         self.escrow_lease_terms_url[eid_str] = terms_url
         self.escrow_claim_evidence_url[eid_str] = ""
         self.escrow_counter_evidence_url[eid_str] = ""
+        self.escrow_claim_role[eid_str] = "NONE"
+        self.escrow_dispute_opened[eid_str] = False
         self.escrow_is_tenant_liable[eid_str] = False
         self.escrow_deduction_percentage[eid_str] = bigint(0)
         self.escrow_arbitration_reasoning[eid_str] = "Deposit locked. Lease active."
@@ -172,14 +173,19 @@ class Contract(gl.Contract):
     def submit_counter_evidence(self, escrow_id: int, counter_evidence_url: str) -> None:
         """
         Allows tenant or landlord to attach counter-evidence to challenge a claim before AI arbitration.
+        Enforces evidence replacement locking once arbitration commences.
         """
         eid_str = str(escrow_id)
         if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
             raise UserError("Escrow does not exist.")
 
+        # EVIDENCE REPLACEMENT LOCK: Disallow modifying evidence once arbitration commences
+        if self.escrow_dispute_opened.get(eid_str, False):
+            raise UserError("Evidence replacement is locked once arbitration has commenced.")
+
         status = self.escrow_status.get(eid_str, "ACTIVE")
-        if status != "ACTIVE" and status != "DISPUTED" and status != "FAILED":
-            raise UserError("Escrow is not in an active or disputed state.")
+        if status != "ACTIVE":
+            raise UserError("Escrow is not in active state for counter-evidence submission.")
 
         sender = to_address(gl.message.sender_address)
         tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
@@ -209,20 +215,21 @@ class Contract(gl.Contract):
         self.escrow_arbitration_reasoning[eid_str] = "Counter-evidence attached. Ready for AI arbitration."
 
     # -------------------------------------------------------------------
-    # PUBLIC WRITE: RECLAIM TIMED OUT DEPOSIT (TIMEOUT RECOVERY PATH)
+    # PUBLIC WRITE: RECLAIM TIMED OUT DEPOSIT (FAILED-ARBITRATION CONDITION)
     # -------------------------------------------------------------------
     @gl.public.write
     def reclaim_timed_out_deposit(self, escrow_id: int) -> None:
         """
-        Enables tenant/landlord to reclaim locked deposit if dispute fails or is abandoned.
+        Enables tenant/landlord to reclaim locked deposit ONLY if arbitration has failed (FAILED status).
+        Enforces a real failed-arbitration condition before allowing deposit recovery.
         """
         eid_str = str(escrow_id)
         if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
             raise UserError("Escrow does not exist.")
 
         status = self.escrow_status.get(eid_str, "ACTIVE")
-        if status != "ACTIVE" and status != "FAILED":
-            raise UserError("Escrow is not in active or failed state for timeout recovery.")
+        if status != "FAILED":
+            raise UserError("Deposit can only be reclaimed if arbitration has officially failed (FAILED status).")
 
         sender = to_address(gl.message.sender_address)
         tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
@@ -238,7 +245,7 @@ class Contract(gl.Contract):
         # Reentrancy protection
         self.escrow_amount[eid_str] = bigint(0)
         self.escrow_status[eid_str] = "RESOLVED_REFUNDED"
-        self.escrow_arbitration_reasoning[eid_str] = "Escrow deposit reclaimed via timeout recovery path."
+        self.escrow_arbitration_reasoning[eid_str] = "Escrow deposit reclaimed following failed arbitration consensus."
 
         other = gl.get_contract_at(tenant)
         other.emit_transfer(value=bigint(amount))
@@ -250,22 +257,31 @@ class Contract(gl.Contract):
     def open_dispute(self, escrow_id: int, evidence_url: str, counter_evidence_url: str = "") -> None:
         """
         Triggers AI arbitration on rental security deposit deductions.
+        Enforces role-attributed evidence binding and locks evidence replacement upon arbitration commencement.
         Scrapes 3 sources (Agreed Lease Terms, Primary Evidence, Counter-Evidence) to cross-examine claims.
         """
         eid_str = str(escrow_id)
         if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
             raise UserError("Escrow does not exist.")
 
-        status = self.escrow_status.get(eid_str, "ACTIVE")
-        if status != "ACTIVE" and status != "DISPUTED" and status != "FAILED":
-            raise UserError("Escrow is not in active or disputed state.")
+        # EVIDENCE REPLACEMENT LOCK: Reject starting or updating dispute if arbitration is already active/opened
+        if self.escrow_dispute_opened.get(eid_str, False):
+            raise UserError("Evidence replacement is locked once arbitration has commenced.")
 
-        # Access Control: Authenticate tenant or landlord counter-evidence submitter
+        status = self.escrow_status.get(eid_str, "ACTIVE")
+        if status != "ACTIVE" and status != "FAILED":
+            raise UserError("Escrow is not in active state for dispute arbitration.")
+
+        # Access Control & Role-Attributed Evidence Binding
         sender = to_address(gl.message.sender_address)
         tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
         landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
 
-        if str(sender) != str(tenant) and str(sender) != str(landlord):
+        if str(sender) == str(tenant):
+            self.escrow_claim_role[eid_str] = "TENANT"
+        elif str(sender) == str(landlord):
+            self.escrow_claim_role[eid_str] = "LANDLORD"
+        else:
             raise UserError("Only the tenant or landlord can submit evidence or trigger arbitration.")
 
         if len(evidence_url.strip()) == 0:
@@ -297,15 +313,16 @@ class Contract(gl.Contract):
                 raise UserError("Unauthorized counter-evidence domain origin.")
             self.escrow_counter_evidence_url[eid_str] = counter_evidence_url.strip()
 
-        # Update status and save primary evidence URL
+        # Update status and LOCK evidence replacement
         self.escrow_claim_evidence_url[eid_str] = evidence_url.strip()
         self.escrow_status[eid_str] = "DISPUTED"
+        self.escrow_dispute_opened[eid_str] = True
         self.escrow_arbitration_reasoning[eid_str] = "Dispute registered. Running Real Estate AI Arbitration..."
 
         lease_terms_url = self.escrow_lease_terms_url.get(eid_str, "")
         final_counter_evidence_url = self.escrow_counter_evidence_url.get(eid_str, "")
 
-        # Non-Deterministic Consensus Function
+        # Leader Execution Function (Direct gl.nondet calls to resolve GenLayer Linter E010)
         def leader_fn() -> str:
             # 1. Fetch Lease Terms
             lease_terms_text = "Standard Real Estate Lease Policy: Landlord cannot deduct for normal wear and tear."
@@ -409,7 +426,7 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
                 parsed = json.loads(cleaned)
                 raw_liable = parsed.get("is_tenant_liable")
 
-                # STRICT BOOLEAN TYPE VALIDATION (Prevents string "false" coercion to True)
+                # STRICT BOOLEAN TYPE VALIDATION
                 if not isinstance(raw_liable, bool):
                     return json.dumps({
                         "error": "INVALID_BOOLEAN_TYPE",
@@ -440,12 +457,8 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
                     "arbitration_reasoning": f"Failed to parse LLM response as JSON: {cleaned}"
                 })
 
+        # Validator Execution Function (Direct gl.nondet calls to resolve GenLayer Linter E010)
         def validator_fn(leader_result: str) -> bool:
-            """
-            Semantic Validator: Enforces "Consensus on a Spectrum".
-            Returns False on any leader or validator error to fail closed.
-            Requires strict JSON boolean validation.
-            """
             try:
                 if isinstance(leader_result, bytes):
                     leader_str = leader_result.decode('utf-8', errors='ignore')
@@ -481,10 +494,10 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
                 cleaned_val = val_str[v_start:v_end+1]
                 validator_data = json.loads(cleaned_val)
             except Exception:
-                return False  # Reject consensus on validator parse error
+                return False
 
             if "error" in validator_data:
-                return False  # Reject consensus if validator encountered error
+                return False
 
             # STRICT BOOLEAN CHECK FOR VALIDATOR RESULT
             val_liable_raw = validator_data.get("is_tenant_liable")
@@ -588,6 +601,8 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
         lease_terms = self.escrow_lease_terms_url.get(eid_str, "")
         evidence = self.escrow_claim_evidence_url.get(eid_str, "")
         counter_evidence = self.escrow_counter_evidence_url.get(eid_str, "")
+        claim_role = self.escrow_claim_role.get(eid_str, "NONE")
+        dispute_opened = bool(self.escrow_dispute_opened.get(eid_str, False))
         is_liable = bool(self.escrow_is_tenant_liable.get(eid_str, False))
         pct = int(self.escrow_deduction_percentage.get(eid_str, bigint(0)))
         reasoning = self.escrow_arbitration_reasoning.get(eid_str, "")
@@ -601,6 +616,8 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
             "lease_terms_url": lease_terms,
             "evidence_url": evidence,
             "counter_evidence_url": counter_evidence,
+            "claim_role": claim_role,
+            "dispute_opened": dispute_opened,
             "is_tenant_liable": is_liable,
             "deduction_percentage": pct,
             "arbitration_reasoning": reasoning

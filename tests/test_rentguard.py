@@ -97,6 +97,7 @@ def mock_get_contract_at(addr):
 mock_gl.get_contract_at = mock_get_contract_at
 
 sys.modules['genlayer'] = mock_gl
+mock_gl.gl = mock_gl
 
 # Path hack to load rentguard.py
 CONTRACT_PATH = os.path.join(os.path.dirname(__file__), '..', 'contracts', 'rentguard.py')
@@ -149,7 +150,7 @@ class TestRentGuard(unittest.TestCase):
         self.assertEqual(escrow["lease_terms_url"], "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/lease_terms_sample.txt")
 
     def test_submit_counter_evidence_and_challenge(self):
-        """Verify landlord or tenant CAN submit counter-evidence to challenge claims."""
+        """Verify landlord or tenant CAN submit counter-evidence to challenge claims before dispute commences."""
         set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
         eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
 
@@ -160,18 +161,53 @@ class TestRentGuard(unittest.TestCase):
         escrow = json.loads(self.contract.get_escrow(eid))
         self.assertEqual(escrow["counter_evidence_url"], "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/counter_evidence_sample.txt")
 
-    def test_reclaim_timed_out_deposit(self):
-        """Verify tenant or landlord can reclaim locked deposit via timeout recovery path."""
+    def test_prevent_evidence_replacement_after_arbitration_commences(self):
+        """Verify evidence replacement is locked once arbitration commences."""
         set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
         eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
 
-        # Reclaim deposit
+        # Open dispute
         set_mock_msg("0x1111111111111111111111111111111111111111")
+        self.contract.open_dispute(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_wear_tear.txt")
+
+        # Attempt to replace counter-evidence after dispute commences MUST fail
+        set_mock_msg("0x2222222222222222222222222222222222222222")
+        with self.assertRaises(UserError) as ctx:
+            self.contract.submit_counter_evidence(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/new_evidence.txt")
+        self.assertIn("Evidence replacement is locked once arbitration has commenced", str(ctx.exception))
+
+    def test_reclaim_requires_failed_arbitration_condition(self):
+        """Verify reclaim_timed_out_deposit requires FAILED status and rejects active escrows."""
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
+
+        # Attempting reclaim on ACTIVE escrow MUST fail
+        set_mock_msg("0x1111111111111111111111111111111111111111")
+        with self.assertRaises(UserError) as ctx:
+            self.contract.reclaim_timed_out_deposit(eid)
+        self.assertIn("Deposit can only be reclaimed if arbitration has officially failed", str(ctx.exception))
+
+        # Force status to FAILED via scrape error
+        mock_gl.nondet.web.fail_on_next = True
+        self.contract.open_dispute(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_wear_tear.txt")
+
+        # Reclaim on FAILED status MUST succeed
         self.contract.reclaim_timed_out_deposit(eid)
 
         escrow = json.loads(self.contract.get_escrow(eid))
         self.assertEqual(escrow["status"], "RESOLVED_REFUNDED")
         self.assertEqual(escrow["amount"], 0)
+
+    def test_role_attributed_evidence_submission(self):
+        """Verify role attribution is set when tenant or landlord files claim."""
+        set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
+        eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
+
+        set_mock_msg("0x1111111111111111111111111111111111111111")
+        self.contract.open_dispute(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_wear_tear.txt")
+
+        escrow = json.loads(self.contract.get_escrow(eid))
+        self.assertEqual(escrow["claim_role"], "TENANT")
 
     def test_release_to_tenant_voluntary(self):
         """Verify voluntary refund by landlord back to tenant."""

@@ -1,15 +1,16 @@
 # RentGuard Escrow // Decentralized Security Deposit Arbitrator
 
 [![GenLayer v0.2.16 Compatible](https://img.shields.io/badge/GenLayer-v0.2.16-00F0FF?style=for-the-badge&logo=python)](https://genlayer.com)
-[![Build Status](https://img.shields.io/badge/Tests-11%2F11%20PASSING-10B981?style=for-the-badge)](https://github.com/Tannpd/rentguard)
+[![Build Status](https://img.shields.io/badge/Tests-13%2F13%20PASSING-10B981?style=for-the-badge)](https://github.com/Tannpd/rentguard-escrow)
+[![Live Web dApp](https://img.shields.io/badge/Vercel-LIVE%20dAPP-000000?style=for-the-badge&logo=vercel)](https://rentguard-escrow.vercel.app)
 [![License: MIT](https://img.shields.io/badge/License-MIT-F43F5E?style=for-the-badge)](LICENSE)
 
 ---
 
 ## 📌 Problem Overview
-In traditional residential leasing, **security deposit disputes** are a primary friction point between tenants and landlords. Landlords frequently make unjustified deductions for **normal wear and tear** (e.g., faded paint, tiny picture nail holes, dusty blinds), forcing tenants into expensive small-claims court litigation. Conversely, landlords lack automated recourse when tenants cause actual property damage.
+In residential real estate leasing, security deposit disputes are a primary friction point. Landlords frequently make unjustified deductions for normal wear and tear (e.g., faded paint, minor blind dust, tiny nail holes), forcing tenants into expensive litigation. Conversely, landlords lack automated recourse when tenants cause actual property damage.
 
-**RentGuard** solves this by implementing a **trustless security deposit escrow protocol** powered by GenLayer's Non-Deterministic AI Consensus.
+**RentGuard** resolves this by locking security deposit funds into an autonomous smart contract vault and leveraging GenLayer AI Validators to arbitrate disputes under real estate common law.
 
 ---
 
@@ -30,38 +31,39 @@ test_create_escrow_payable_funding ... ok
 test_open_dispute_access_control_unauthorized ... ok
 test_open_dispute_actual_damage_split ... ok
 test_open_dispute_wear_and_tear_refund_tenant ... ok
-test_reclaim_timed_out_deposit ... ok
+test_prevent_evidence_replacement_after_arbitration_commences ... ok
+test_reclaim_requires_failed_arbitration_condition ... ok
 test_release_to_landlord_voluntary ... ok
 test_release_to_tenant_voluntary ... ok
 test_reproducible_compilation ... ok
+test_role_attributed_evidence_submission ... ok
 test_strict_boolean_validation_rejects_string_boolean ... ok
 test_submit_counter_evidence_and_challenge ... ok
 test_validator_rerun_scrape_failure_rejects_consensus ... ok
 
-Ran 11 tests in 0.009s
+Ran 13 tests in 0.010s
 OK
 ```
 
 ---
 
-## 🛡️ Security & Protocol Safeguards
+## 🛡️ Security & Lifecycle Safeguards
 
-1. **Shared Lease Terms Binding (`lease_terms_url`)**: Escrow creation binds agreed lease terms on-chain.
-2. **Counter-Evidence Challenge Path (`submit_counter_evidence`)**: Prevents single-party settlement. Landlord or tenant can submit counter-evidence before arbitration.
-3. **3-Source AI Arbitration (`open_dispute`)**: Scrapes 3 sources (Agreed Lease Terms, Primary Claim Evidence, Counter-Evidence) to cross-examine deliverables under real estate common law.
-4. **Timeout Recovery Path (`reclaim_timed_out_deposit`)**: Enables parties to safely recover 100% of locked deposits if arbitration fails or is abandoned.
-5. **Strict Domain Origin Whitelist**: Restricts evidence URLs to authorized domain origins (`https://github.com/`, `https://raw.githubusercontent.com/`, `https://gitlab.com/`, `https://rentguard-app.vercel.app/`, `https://rentguard-slasher.vercel.app/`).
-6. **Fail-Closed Consensus & Strict Boolean Type Checking**: Rejects string boolean coercions and returns `FAILED` on scrape errors.
+1. **Role-Attributed Evidence Binding**: Evidence submitted via `open_dispute` or `submit_counter_evidence` is strictly attributed to `"TENANT"` or `"LANDLORD"` on-chain (`escrow_claim_role`).
+2. **Evidence Replacement Lock**: Once arbitration commences (`open_dispute`), claim evidence and counter-evidence URLs are locked on-chain (`escrow_dispute_opened`). Attempting to overwrite evidence raises `UserError("Evidence replacement is locked once arbitration has commenced.")`.
+3. **Failed-Arbitration Deposit Reclaim Protection**: Restricts `reclaim_timed_out_deposit` so that locked deposits can ONLY be reclaimed if arbitration has officially failed (`status == "FAILED"`), preventing premature drain of active escrows.
+4. **3-Source AI Cross-Examination**: Scrapes Agreed Lease Policy, Primary Claim Evidence, and Counter-Evidence to distinguish normal wear-and-tear (0% deduction, 100% tenant refund) from actual property damage (proportional percentage split).
+5. **Fail-Closed Consensus & Strict Boolean Safety**: Rejects string boolean coercions and returns `FAILED` on scrape errors to preserve deposit funds safely.
 
 ---
 
 ## ⚙️ Contract API Summary
 
-* `create_escrow(landlord: Address, lease_terms_url: str = "") -> int` (payable)
+* `create_escrow(landlord: Address, lease_terms_url: str) -> int` (payable)
+* `open_dispute(escrow_id: int, evidence_url: str, counter_evidence_url: str) -> None`
 * `submit_counter_evidence(escrow_id: int, counter_evidence_url: str) -> None`
-* `open_dispute(escrow_id: int, evidence_url: str, counter_evidence_url: str = "") -> None`
-* `reclaim_timed_out_deposit(escrow_id: int) -> None`
 * `release_to_tenant(escrow_id: int) -> None`
 * `release_to_landlord(escrow_id: int) -> None`
+* `reclaim_timed_out_deposit(escrow_id: int) -> None`
 * `get_escrow(escrow_id: int) -> str`
 * `get_escrows_count() -> int`
