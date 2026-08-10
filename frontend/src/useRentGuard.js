@@ -15,53 +15,40 @@ const getRpcEndpoint = () => {
 const customStudionet = {
   ...studionet,
   rpcUrls: {
-    default: { http: [getRpcEndpoint()] },
-    public: { http: [getRpcEndpoint()] },
-  }
+    ...studionet.rpcUrls,
+    default: {
+      http: [getRpcEndpoint()],
+    },
+  },
 };
 
-let _readClient = null;
-
-function getReadClient() {
-  if (!_readClient) {
-    _readClient = createClient({ chain: customStudionet });
+export function parseGen(amountStr) {
+  if (!amountStr) return BigInt(0);
+  try {
+    const parts = amountStr.toString().split('.');
+    let whole = parts[0] || '0';
+    let fraction = parts[1] || '';
+    fraction = fraction.padEnd(18, '0').slice(0, 18);
+    return BigInt(whole + fraction);
+  } catch (e) {
+    console.error('Error parsing GEN:', e);
+    return BigInt(0);
   }
-  return _readClient;
 }
 
-function getWriteClient(account) {
-  return createClient({ chain: customStudionet, account });
-}
-
-// Convert Wei (u256) to human readable GEN string
 export function formatGen(weiVal) {
-  if (!weiVal) return '0';
+  if (weiVal === undefined || weiVal === null) return '0.00';
   try {
-    const big = BigInt(weiVal);
-    const integerPart = big / 10n**18n;
-    const fractionalPart = big % 10n**18n;
-    let fractionStr = fractionalPart.toString().padStart(18, '0');
-    fractionStr = fractionStr.replace(/0+$/, ''); // Trim trailing zeros
-    if (fractionStr === '') {
-      return integerPart.toString();
-    }
-    return `${integerPart}.${fractionStr.slice(0, 4)}`;
+    const str = weiVal.toString().padStart(19, '0');
+    const whole = str.slice(0, -18) || '0';
+    const fraction = str.slice(-18, -14); // 4 decimal places
+    const formatted = `${whole}.${fraction}`;
+    return parseFloat(formatted).toLocaleString(undefined, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 4,
+    });
   } catch (e) {
-    return '0';
-  }
-}
-
-// Convert human readable GEN input to Wei (u256 BigInt)
-export function parseGen(genVal) {
-  if (!genVal || genVal.toString().trim() === '') return 0n;
-  try {
-    const parts = genVal.toString().split('.');
-    let integerPart = parts[0] || '0';
-    let fractionalPart = parts[1] || '';
-    fractionalPart = fractionalPart.slice(0, 18).padEnd(18, '0');
-    return BigInt(integerPart) * 10n**18n + BigInt(fractionalPart);
-  } catch (e) {
-    return 0n;
+    return '0.00';
   }
 }
 
@@ -75,79 +62,92 @@ export function useRentGuard() {
   const [txHash, setTxHash] = useState('');
   const [txStatus, setTxStatus] = useState('');
 
-  // Connect Wallet (MetaMask / ethereum provider or fallback ephemeral account)
-  const connectWallet = useCallback(async () => {
+  // Get Read Client
+  const getReadClient = useCallback(() => {
+    return createClient({
+      chain: customStudionet,
+    });
+  }, []);
+
+  // Get Write Client
+  const getWriteClient = useCallback((account) => {
+    return createClient({
+      chain: customStudionet,
+      account: account,
+    });
+  }, []);
+
+  // Connect Wallet
+  const connectWallet = async () => {
+    setLoading(true);
+    setError('');
     try {
-      setLoading(true);
-      setError('');
-      if (typeof window !== 'undefined' && window.ethereum) {
+      if (window.ethereum) {
         const accounts = await window.ethereum.request({ method: 'eth_requestAccounts' });
-        const addr = accounts[0].toLowerCase();
-        setAddress(addr);
-        setGlAccount(addr);
-      } else {
-        // Ephemeral account fallback
-        let savedKey = localStorage.getItem('__rentguard_sk');
-        let acct;
-        if (savedKey) {
-          acct = createAccount(savedKey);
-        } else {
-          acct = createAccount();
-          localStorage.setItem('__rentguard_sk', acct.privateKey);
+        if (accounts && accounts.length > 0) {
+          const userAddr = accounts[0];
+          setAddress(userAddr);
+          const account = createAccount(userAddr);
+          setGlAccount(account);
+          setTxStatus('Connected to Web3 Wallet');
+          return;
         }
-        const addr = acct.address.toLowerCase();
-        setAddress(addr);
-        setGlAccount(acct);
       }
+
+      // Fallback studio account
+      const account = createAccount('0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
+      setAddress('0x70997970C51812dc3A010C7d01b50e0d17dc79C8');
+      setGlAccount(account);
+      setTxStatus('Connected via Studio Default Account');
     } catch (err) {
-      console.error('Wallet connection failed:', err);
-      setError('Wallet connection failed: ' + err.message);
+      console.error('Wallet connect error:', err);
+      setError('Failed to connect wallet');
     } finally {
       setLoading(false);
     }
-  }, []);
+  };
 
-  // Fetch all escrows and contract balance
+  // Fetch all escrows from smart contract
   const fetchEscrowsState = useCallback(async () => {
-    if (!CONTRACT_ADDRESS || CONTRACT_ADDRESS === '0x0000000000000000000000000000000000000000') return;
-    setLoading(true);
+    if (!CONTRACT_ADDRESS) return;
     try {
       const client = getReadClient();
       
-      // Get the number of escrows
-      const rawCount = await client.readContract({
+      // Get escrows count
+      const countRes = await client.readContract({
         address: CONTRACT_ADDRESS,
         functionName: 'get_escrows_count',
         args: [],
       });
-      const count = Number(rawCount);
-      
-      const fetchedEscrows = [];
-      for (let i = 0; i < count; i++) {
-        const rawEscrow = await client.readContract({
+      const count = Number(countRes);
+
+      const fetchedList = [];
+      for (let i = count - 1; i >= 0; i--) {
+        const jsonStr = await client.readContract({
           address: CONTRACT_ADDRESS,
           functionName: 'get_escrow',
           args: [i],
         });
-        if (rawEscrow && rawEscrow !== '{}') {
-          const escrowObj = JSON.parse(rawEscrow);
-          fetchedEscrows.push(escrowObj);
+        if (jsonStr && jsonStr !== '{}') {
+          try {
+            const parsed = JSON.parse(jsonStr);
+            fetchedList.push(parsed);
+          } catch (e) {
+            console.error('Failed to parse escrow JSON:', e);
+          }
         }
       }
-      
-      // Get balance of contract (pool balance)
-      const rawBalance = await client.getBalance({ address: CONTRACT_ADDRESS });
-      setContractBalance(rawBalance.toString());
-      
-      setEscrows(fetchedEscrows.reverse()); // Show newest first
-      setError('');
+      setEscrows(fetchedList);
+
+      // Total contract balance
+      const totalAmount = fetchedList.reduce((acc, curr) => acc + BigInt(curr.amount || 0), BigInt(0));
+      setContractBalance(totalAmount.toString());
+
     } catch (err) {
-      console.error('Error fetching escrows:', err);
-      setError('Failed to fetch escrows: ' + err.message);
-    } finally {
-      setLoading(false);
+      console.error('Fetch escrows error:', err);
+      setError('Could not fetch escrows state from block.');
     }
-  }, []);
+  }, [getReadClient]);
 
   // Create Escrow (Lock GEN, landlord address, and agreed lease terms)
   const createEscrow = async (landlordAddress, depositAmt, leaseTermsUrl = '') => {
@@ -194,7 +194,49 @@ export function useRentGuard() {
     }
   };
 
-  // Submit Counter-Evidence (Landlord or Tenant challenges claim)
+  // Stage 1: File Dispute Claim (Opens Claim-Response Window)
+  const fileDisputeClaim = async (escrowId, evidenceUrl) => {
+    if (!glAccount || !CONTRACT_ADDRESS) {
+      throw new Error('Wallet not connected');
+    }
+    setLoading(true);
+    setError('');
+    setTxHash('');
+    setTxStatus(`Filing dispute claim for escrow #${escrowId}...`);
+
+    try {
+      const client = getWriteClient(glAccount);
+      const hash = await client.writeContract({
+        address: CONTRACT_ADDRESS,
+        functionName: 'file_dispute_claim',
+        args: [Number(escrowId), evidenceUrl.trim()],
+      });
+      
+      setTxHash(hash);
+      setTxStatus('Filing dispute claim & opening Claim-Response Window...');
+
+      const receipt = await client.waitForTransactionReceipt({ hash });
+      
+      const leaderReceipt = receipt.consensus_data?.leader_receipt?.[0];
+      if (leaderReceipt && leaderReceipt.execution_result === 'ERROR') {
+        const errorMsg = leaderReceipt.genvm_result?.stderr || 'Contract execution error';
+        throw new Error(errorMsg);
+      }
+
+      setTxStatus('Success! Dispute claim filed. Response window open.');
+      await fetchEscrowsState();
+      return receipt;
+    } catch (err) {
+      console.error('Dispute claim filing failed:', err);
+      setError(err.message || 'Transaction failed');
+      setTxStatus('Failed');
+      throw err;
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // Submit Counter-Evidence (Landlord or Tenant challenges claim during response window)
   const submitCounterEvidence = async (escrowId, counterEvidenceUrl) => {
     if (!glAccount || !CONTRACT_ADDRESS) {
       throw new Error('Wallet not connected');
@@ -363,7 +405,7 @@ export function useRentGuard() {
   };
 
   // Open Dispute (AI Real Estate Arbitration)
-  const openDispute = async (escrowId, evidenceUrl, counterEvidenceUrl = '') => {
+  const openDispute = async (escrowId, evidenceUrl = '', counterEvidenceUrl = '') => {
     if (!glAccount || !CONTRACT_ADDRESS) {
       throw new Error('Wallet not connected');
     }
@@ -423,6 +465,7 @@ export function useRentGuard() {
     connectWallet,
     fetchEscrowsState,
     createEscrow,
+    fileDisputeClaim,
     submitCounterEvidence,
     reclaimTimedOutDeposit,
     releaseToTenant,
