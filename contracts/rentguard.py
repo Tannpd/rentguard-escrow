@@ -27,8 +27,8 @@ class Contract(gl.Contract):
     A smart contract that holds a tenant's security deposit. If a landlord makes
     unjustified deductions (e.g. normal wear-and-tear), the tenant or landlord can submit
     evidence / counter-evidence to trigger AI arbitration under real estate common law.
-    Enforces strict lifecycle guarantees: role-attributed evidence binding, evidence replacement
-    locking upon dispute, and failed-arbitration deposit reclaim protection.
+    Enforces strict lifecycle guarantees: role-attributed evidence binding, claim-response window,
+    evidence replacement locking upon arbitration, and failed-arbitration deposit reclaim protection.
     """
 
     # Monotonic escrow counter
@@ -43,6 +43,7 @@ class Contract(gl.Contract):
     escrow_claim_evidence_url:   TreeMap[str, str]
     escrow_counter_evidence_url: TreeMap[str, str]
     escrow_claim_role:           TreeMap[str, str]       # "TENANT", "LANDLORD", or "NONE"
+    escrow_counter_role:         TreeMap[str, str]       # "TENANT", "LANDLORD", or "NONE"
     escrow_dispute_opened:       TreeMap[str, bool]      # Locks evidence replacement once arbitration commences
     escrow_is_tenant_liable:     TreeMap[str, bool]
     escrow_deduction_percentage: TreeMap[str, bigint]     # 0 to 100
@@ -88,6 +89,7 @@ class Contract(gl.Contract):
         self.escrow_claim_evidence_url[eid_str] = ""
         self.escrow_counter_evidence_url[eid_str] = ""
         self.escrow_claim_role[eid_str] = "NONE"
+        self.escrow_counter_role[eid_str] = "NONE"
         self.escrow_dispute_opened[eid_str] = False
         self.escrow_is_tenant_liable[eid_str] = False
         self.escrow_deduction_percentage[eid_str] = bigint(0)
@@ -95,6 +97,109 @@ class Contract(gl.Contract):
 
         self.escrows_count = eid + bigint(1)
         return int(eid)
+
+    # -------------------------------------------------------------------
+    # PUBLIC WRITE: FILE DISPUTE CLAIM (STAGE 1 OF DISPUTE LIFECYCLE)
+    # -------------------------------------------------------------------
+    @gl.public.write
+    def file_dispute_claim(self, escrow_id: int, evidence_url: str) -> None:
+        """
+        Stage 1 of Dispute Lifecycle: Files a formal deposit dispute claim.
+        Attributes claim role ('TENANT' or 'LANDLORD') and opens the Claim-Response Window
+        allowing the opposing party to attach counter-evidence before AI arbitration resolution.
+        """
+        eid_str = str(escrow_id)
+        if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
+            raise UserError("Escrow does not exist.")
+
+        if self.escrow_dispute_opened.get(eid_str, False):
+            raise UserError("Evidence replacement is locked once arbitration has commenced.")
+
+        status = self.escrow_status.get(eid_str, "ACTIVE")
+        if status != "ACTIVE":
+            raise UserError("Escrow is not in active state for filing a claim.")
+
+        sender = to_address(gl.message.sender_address)
+        tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
+        landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
+
+        if str(sender) == str(tenant):
+            self.escrow_claim_role[eid_str] = "TENANT"
+        elif str(sender) == str(landlord):
+            self.escrow_claim_role[eid_str] = "LANDLORD"
+        else:
+            raise UserError("Only tenant or landlord can file a dispute claim.")
+
+        ev_clean = evidence_url.strip()
+        if len(ev_clean) == 0:
+            raise UserError("Evidence URL cannot be empty.")
+
+        url_lower = ev_clean.lower()
+        if not (url_lower.startswith("http://") or url_lower.startswith("https://")):
+            raise UserError("Invalid URL format. Must start with http:// or https://")
+
+        if not (url_lower.startswith("https://rentguard-app.vercel.app/") or
+                url_lower.startswith("https://rentguard-slasher.vercel.app/") or
+                url_lower.startswith("https://github.com/") or
+                url_lower.startswith("https://raw.githubusercontent.com/") or
+                url_lower.startswith("https://gitlab.com/") or
+                url_lower.startswith("http://localhost:5173/")):
+            raise UserError("Unauthorized evidence domain origin.")
+
+        self.escrow_claim_evidence_url[eid_str] = ev_clean
+        self.escrow_status[eid_str] = "DISPUTED"
+        self.escrow_arbitration_reasoning[eid_str] = "Dispute claim filed. Claim-Response Window open for counter-evidence."
+
+    # -------------------------------------------------------------------
+    # PUBLIC WRITE: SUBMIT COUNTER EVIDENCE (CLAIM-RESPONSE WINDOW)
+    # -------------------------------------------------------------------
+    @gl.public.write
+    def submit_counter_evidence(self, escrow_id: int, counter_evidence_url: str) -> None:
+        """
+        Allows opposing party to attach role-attributed counter-evidence during the Claim-Response Window.
+        Enforces evidence replacement locking once AI arbitration has commenced.
+        """
+        eid_str = str(escrow_id)
+        if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
+            raise UserError("Escrow does not exist.")
+
+        # EVIDENCE REPLACEMENT LOCK
+        if self.escrow_dispute_opened.get(eid_str, False):
+            raise UserError("Evidence replacement is locked once arbitration has commenced.")
+
+        status = self.escrow_status.get(eid_str, "ACTIVE")
+        if status != "ACTIVE" and status != "DISPUTED":
+            raise UserError("Escrow is not in an active or disputed state for counter-evidence submission.")
+
+        sender = to_address(gl.message.sender_address)
+        tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
+        landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
+
+        if str(sender) == str(tenant):
+            self.escrow_counter_role[eid_str] = "TENANT"
+        elif str(sender) == str(landlord):
+            self.escrow_counter_role[eid_str] = "LANDLORD"
+        else:
+            raise UserError("Only the tenant or landlord can submit counter-evidence.")
+
+        ce_clean = counter_evidence_url.strip()
+        if len(ce_clean) == 0:
+            raise UserError("Counter-evidence URL cannot be empty.")
+
+        ce_lower = ce_clean.lower()
+        if not (ce_lower.startswith("http://") or ce_lower.startswith("https://")):
+            raise UserError("Invalid counter-evidence URL format.")
+
+        if not (ce_lower.startswith("https://rentguard-app.vercel.app/") or
+                ce_lower.startswith("https://rentguard-slasher.vercel.app/") or
+                ce_lower.startswith("https://github.com/") or
+                ce_lower.startswith("https://raw.githubusercontent.com/") or
+                ce_lower.startswith("https://gitlab.com/") or
+                ce_lower.startswith("http://localhost:5173/")):
+            raise UserError("Unauthorized counter-evidence domain origin.")
+
+        self.escrow_counter_evidence_url[eid_str] = ce_clean
+        self.escrow_arbitration_reasoning[eid_str] = "Counter-evidence attached during response window. Ready for AI arbitration."
 
     # -------------------------------------------------------------------
     # PUBLIC WRITE: VOLUNTARY RELEASE TO TENANT (BY LANDLORD)
@@ -121,7 +226,6 @@ class Contract(gl.Contract):
         if amount <= bigint(0):
             raise UserError("No funds found in the escrow pool.")
 
-        # Reentrancy protection
         self.escrow_amount[eid_str] = bigint(0)
         self.escrow_status[eid_str] = "RESOLVED_REFUNDED"
         self.escrow_arbitration_reasoning[eid_str] = "Landlord voluntarily refunded 100% of the deposit to tenant."
@@ -155,7 +259,6 @@ class Contract(gl.Contract):
         if amount <= bigint(0):
             raise UserError("No funds found in the escrow pool.")
 
-        # Reentrancy protection
         self.escrow_amount[eid_str] = bigint(0)
         self.escrow_status[eid_str] = "RESOLVED_SPLIT"
         self.escrow_deduction_percentage[eid_str] = bigint(100)
@@ -165,54 +268,6 @@ class Contract(gl.Contract):
         landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
         other = gl.get_contract_at(landlord)
         other.emit_transfer(value=bigint(amount))
-
-    # -------------------------------------------------------------------
-    # PUBLIC WRITE: SUBMIT COUNTER EVIDENCE (BEFORE ARBITRATION)
-    # -------------------------------------------------------------------
-    @gl.public.write
-    def submit_counter_evidence(self, escrow_id: int, counter_evidence_url: str) -> None:
-        """
-        Allows tenant or landlord to attach counter-evidence to challenge a claim before AI arbitration.
-        Enforces evidence replacement locking once arbitration commences.
-        """
-        eid_str = str(escrow_id)
-        if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
-            raise UserError("Escrow does not exist.")
-
-        # EVIDENCE REPLACEMENT LOCK: Disallow modifying evidence once arbitration commences
-        if self.escrow_dispute_opened.get(eid_str, False):
-            raise UserError("Evidence replacement is locked once arbitration has commenced.")
-
-        status = self.escrow_status.get(eid_str, "ACTIVE")
-        if status != "ACTIVE":
-            raise UserError("Escrow is not in active state for counter-evidence submission.")
-
-        sender = to_address(gl.message.sender_address)
-        tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
-        landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
-
-        if str(sender) != str(tenant) and str(sender) != str(landlord):
-            raise UserError("Only the tenant or landlord can submit counter-evidence.")
-
-        ce_clean = counter_evidence_url.strip()
-        if len(ce_clean) == 0:
-            raise UserError("Counter-evidence URL cannot be empty.")
-
-        ce_lower = ce_clean.lower()
-        if not (ce_lower.startswith("http://") or ce_lower.startswith("https://")):
-            raise UserError("Invalid counter-evidence URL format.")
-
-        # Authorized Domain Check
-        if not (ce_lower.startswith("https://rentguard-app.vercel.app/") or
-                ce_lower.startswith("https://rentguard-slasher.vercel.app/") or
-                ce_lower.startswith("https://github.com/") or
-                ce_lower.startswith("https://raw.githubusercontent.com/") or
-                ce_lower.startswith("https://gitlab.com/") or
-                ce_lower.startswith("http://localhost:5173/")):
-            raise UserError("Unauthorized counter-evidence domain origin.")
-
-        self.escrow_counter_evidence_url[eid_str] = ce_clean
-        self.escrow_arbitration_reasoning[eid_str] = "Counter-evidence attached. Ready for AI arbitration."
 
     # -------------------------------------------------------------------
     # PUBLIC WRITE: RECLAIM TIMED OUT DEPOSIT (FAILED-ARBITRATION CONDITION)
@@ -242,7 +297,6 @@ class Contract(gl.Contract):
         if amount <= bigint(0):
             raise UserError("No funds found in the escrow pool.")
 
-        # Reentrancy protection
         self.escrow_amount[eid_str] = bigint(0)
         self.escrow_status[eid_str] = "RESOLVED_REFUNDED"
         self.escrow_arbitration_reasoning[eid_str] = "Escrow deposit reclaimed following failed arbitration consensus."
@@ -251,28 +305,26 @@ class Contract(gl.Contract):
         other.emit_transfer(value=bigint(amount))
 
     # -------------------------------------------------------------------
-    # PUBLIC WRITE: OPEN DISPUTE & ARBITRATE (CROSS-EXAMINE 3 SOURCES)
+    # PUBLIC WRITE: OPEN DISPUTE & ARBITRATE (STAGE 2: AI ARBITRATION RESOLUTION)
     # -------------------------------------------------------------------
     @gl.public.write
-    def open_dispute(self, escrow_id: int, evidence_url: str, counter_evidence_url: str = "") -> None:
+    def open_dispute(self, escrow_id: int, evidence_url: str = "", counter_evidence_url: str = "") -> None:
         """
         Triggers AI arbitration on rental security deposit deductions.
-        Enforces role-attributed evidence binding and locks evidence replacement upon arbitration commencement.
-        Scrapes 3 sources (Agreed Lease Terms, Primary Evidence, Counter-Evidence) to cross-examine claims.
+        Locks evidence replacement, attribute sender roles, and executes GenLayer AI consensus cross-examining 3 sources.
         """
         eid_str = str(escrow_id)
         if escrow_id < 0 or bigint(escrow_id) >= self.escrows_count:
             raise UserError("Escrow does not exist.")
 
-        # EVIDENCE REPLACEMENT LOCK: Reject starting or updating dispute if arbitration is already active/opened
+        # EVIDENCE REPLACEMENT LOCK: Reject if arbitration is already active/opened
         if self.escrow_dispute_opened.get(eid_str, False):
             raise UserError("Evidence replacement is locked once arbitration has commenced.")
 
         status = self.escrow_status.get(eid_str, "ACTIVE")
-        if status != "ACTIVE" and status != "FAILED":
-            raise UserError("Escrow is not in active state for dispute arbitration.")
+        if status != "ACTIVE" and status != "DISPUTED" and status != "FAILED":
+            raise UserError("Escrow is not in active or disputed state for dispute arbitration.")
 
-        # Access Control & Role-Attributed Evidence Binding
         sender = to_address(gl.message.sender_address)
         tenant = to_address(self.escrow_tenant.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
         landlord = to_address(self.escrow_landlord.get(eid_str, Address("0x0000000000000000000000000000000000000000")))
@@ -284,21 +336,21 @@ class Contract(gl.Contract):
         else:
             raise UserError("Only the tenant or landlord can submit evidence or trigger arbitration.")
 
-        if len(evidence_url.strip()) == 0:
-            raise UserError("Evidence URL cannot be empty.")
+        # Update evidence URLs if provided in call
+        if len(evidence_url.strip()) > 0:
+            url_lower = evidence_url.lower().strip()
+            if not (url_lower.startswith("http://") or url_lower.startswith("https://")):
+                raise UserError("Invalid URL format. Must start with http:// or https://")
 
-        url_lower = evidence_url.lower().strip()
-        if not (url_lower.startswith("http://") or url_lower.startswith("https://")):
-            raise UserError("Invalid URL format. Must start with http:// or https://")
+            if not (url_lower.startswith("https://rentguard-app.vercel.app/") or
+                    url_lower.startswith("https://rentguard-slasher.vercel.app/") or
+                    url_lower.startswith("https://github.com/") or
+                    url_lower.startswith("https://raw.githubusercontent.com/") or
+                    url_lower.startswith("https://gitlab.com/") or
+                    url_lower.startswith("http://localhost:5173/")):
+                raise UserError("Unauthorized evidence domain origin.")
 
-        # Domain Origin Safeguard
-        if not (url_lower.startswith("https://rentguard-app.vercel.app/") or
-                url_lower.startswith("https://rentguard-slasher.vercel.app/") or
-                url_lower.startswith("https://github.com/") or
-                url_lower.startswith("https://raw.githubusercontent.com/") or
-                url_lower.startswith("https://gitlab.com/") or
-                url_lower.startswith("http://localhost:5173/")):
-            raise UserError("Unauthorized evidence domain origin.")
+            self.escrow_claim_evidence_url[eid_str] = evidence_url.strip()
 
         if len(counter_evidence_url.strip()) > 0:
             ce_lower = counter_evidence_url.lower().strip()
@@ -313,8 +365,11 @@ class Contract(gl.Contract):
                 raise UserError("Unauthorized counter-evidence domain origin.")
             self.escrow_counter_evidence_url[eid_str] = counter_evidence_url.strip()
 
-        # Update status and LOCK evidence replacement
-        self.escrow_claim_evidence_url[eid_str] = evidence_url.strip()
+        final_evidence_url = self.escrow_claim_evidence_url.get(eid_str, "")
+        if len(final_evidence_url) == 0:
+            raise UserError("Primary evidence URL cannot be empty before running AI arbitration.")
+
+        # Update status and LOCK evidence replacement permanently
         self.escrow_status[eid_str] = "DISPUTED"
         self.escrow_dispute_opened[eid_str] = True
         self.escrow_arbitration_reasoning[eid_str] = "Dispute registered. Running Real Estate AI Arbitration..."
@@ -322,9 +377,8 @@ class Contract(gl.Contract):
         lease_terms_url = self.escrow_lease_terms_url.get(eid_str, "")
         final_counter_evidence_url = self.escrow_counter_evidence_url.get(eid_str, "")
 
-        # Leader Execution Function (Direct gl.nondet calls to resolve GenLayer Linter E010)
+        # Leader Execution Function
         def leader_fn() -> str:
-            # 1. Fetch Lease Terms
             lease_terms_text = "Standard Real Estate Lease Policy: Landlord cannot deduct for normal wear and tear."
             if len(lease_terms_url) > 0:
                 try:
@@ -333,9 +387,8 @@ class Contract(gl.Contract):
                 except Exception as e:
                     lease_terms_text = f"Default lease terms (web load warning: {str(e)})"
 
-            # 2. Fetch Primary Claim Evidence
             try:
-                evidence_raw = gl.nondet.web.render(evidence_url)
+                evidence_raw = gl.nondet.web.render(final_evidence_url)
                 if isinstance(evidence_raw, bytes):
                     evidence_text = evidence_raw.decode('utf-8', errors='ignore').strip()
                 else:
@@ -356,7 +409,6 @@ class Contract(gl.Contract):
                     "arbitration_reasoning": "The evidence page appeared to be empty or unparseable. Cannot verify claims."
                 })
 
-            # 3. Fetch Counter-Evidence if present
             counter_evidence_text = "No counter-evidence submitted."
             if len(final_counter_evidence_url) > 0:
                 try:
@@ -369,14 +421,13 @@ class Contract(gl.Contract):
             lease_excerpt = lease_terms_text[:2000]
             counter_excerpt = counter_evidence_text[:4000]
 
-            # 4. AI Arbitrator Prompt
             prompt = f"""You are an Impartial Real Estate Arbitrator on a decentralized rental security deposit platform called RentGuard.
 Your task is to review 3 evidence sources regarding security deposit deductions between a tenant and landlord:
 
 1. AGREED LEASE TERMS POLICY:
 {lease_excerpt}
 
-2. PRIMARY CLAIM EVIDENCE (URL: {evidence_url}):
+2. PRIMARY CLAIM EVIDENCE (URL: {final_evidence_url}):
 {evidence_excerpt}
 
 3. DAO/OPPOSING PARTY COUNTER-EVIDENCE:
@@ -426,7 +477,6 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
                 parsed = json.loads(cleaned)
                 raw_liable = parsed.get("is_tenant_liable")
 
-                # STRICT BOOLEAN TYPE VALIDATION
                 if not isinstance(raw_liable, bool):
                     return json.dumps({
                         "error": "INVALID_BOOLEAN_TYPE",
@@ -457,7 +507,7 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
                     "arbitration_reasoning": f"Failed to parse LLM response as JSON: {cleaned}"
                 })
 
-        # Validator Execution Function (Direct gl.nondet calls to resolve GenLayer Linter E010)
+        # Validator Execution Function
         def validator_fn(leader_result: str) -> bool:
             try:
                 if isinstance(leader_result, bytes):
@@ -474,9 +524,8 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
                 return False
 
             if "error" in leader_data:
-                return False  # Reject consensus on leader error (Fail closed)
+                return False
 
-            # STRICT BOOLEAN CHECK FOR LEADER RESULT
             leader_liable_raw = leader_data.get("is_tenant_liable")
             if not isinstance(leader_liable_raw, bool):
                 return False
@@ -499,7 +548,6 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
             if "error" in validator_data:
                 return False
 
-            # STRICT BOOLEAN CHECK FOR VALIDATOR RESULT
             val_liable_raw = validator_data.get("is_tenant_liable")
             if not isinstance(val_liable_raw, bool):
                 return False
@@ -539,7 +587,6 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
             self.escrow_arbitration_reasoning[eid_str] = f"Arbitration Failed: {res.get('error')}. Detail: {res.get('arbitration_reasoning')}"
             return
 
-        # STRICT SETTLEMENT PATH BOOLEAN VALIDATION
         settle_liable_raw = res.get("is_tenant_liable")
         if not isinstance(settle_liable_raw, bool):
             self.escrow_status[eid_str] = "FAILED"
@@ -602,6 +649,7 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
         evidence = self.escrow_claim_evidence_url.get(eid_str, "")
         counter_evidence = self.escrow_counter_evidence_url.get(eid_str, "")
         claim_role = self.escrow_claim_role.get(eid_str, "NONE")
+        counter_role = self.escrow_counter_role.get(eid_str, "NONE")
         dispute_opened = bool(self.escrow_dispute_opened.get(eid_str, False))
         is_liable = bool(self.escrow_is_tenant_liable.get(eid_str, False))
         pct = int(self.escrow_deduction_percentage.get(eid_str, bigint(0)))
@@ -617,6 +665,7 @@ Do NOT wrap the JSON in markdown code blocks. Do NOT add any extra text. Return 
             "evidence_url": evidence,
             "counter_evidence_url": counter_evidence,
             "claim_role": claim_role,
+            "counter_role": counter_role,
             "dispute_opened": dispute_opened,
             "is_tenant_liable": is_liable,
             "deduction_percentage": pct,

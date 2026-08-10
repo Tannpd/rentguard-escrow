@@ -149,17 +149,34 @@ class TestRentGuard(unittest.TestCase):
         self.assertEqual(escrow["status"], "ACTIVE")
         self.assertEqual(escrow["lease_terms_url"], "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/lease_terms_sample.txt")
 
-    def test_submit_counter_evidence_and_challenge(self):
-        """Verify landlord or tenant CAN submit counter-evidence to challenge claims before dispute commences."""
+    def test_file_dispute_claim_stage1_and_response_window(self):
+        """Verify multi-stage dispute lifecycle: file_dispute_claim (Stage 1) -> submit_counter_evidence -> open_dispute."""
         set_mock_msg("0x1111111111111111111111111111111111111111", value=1000)
         eid = self.contract.create_escrow("0x2222222222222222222222222222222222222222")
 
-        # Landlord attaches counter-evidence
+        # Tenant files claim stage 1
+        set_mock_msg("0x1111111111111111111111111111111111111111")
+        self.contract.file_dispute_claim(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/mock_evidence_wear_tear.txt")
+
+        escrow1 = json.loads(self.contract.get_escrow(eid))
+        self.assertEqual(escrow1["status"], "DISPUTED")
+        self.assertEqual(escrow1["claim_role"], "TENANT")
+
+        # Landlord submits counter-evidence during response window
         set_mock_msg("0x2222222222222222222222222222222222222222")
         self.contract.submit_counter_evidence(eid, "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/counter_evidence_sample.txt")
 
-        escrow = json.loads(self.contract.get_escrow(eid))
-        self.assertEqual(escrow["counter_evidence_url"], "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/counter_evidence_sample.txt")
+        escrow2 = json.loads(self.contract.get_escrow(eid))
+        self.assertEqual(escrow2["counter_role"], "LANDLORD")
+        self.assertEqual(escrow2["counter_evidence_url"], "https://raw.githubusercontent.com/Tannpd/rentguard/main/public/counter_evidence_sample.txt")
+
+        # Run AI arbitration resolution
+        set_mock_msg("0x1111111111111111111111111111111111111111")
+        self.contract.open_dispute(eid)
+
+        escrow3 = json.loads(self.contract.get_escrow(eid))
+        self.assertEqual(escrow3["status"], "RESOLVED_REFUNDED")
+        self.assertTrue(escrow3["dispute_opened"])
 
     def test_prevent_evidence_replacement_after_arbitration_commences(self):
         """Verify evidence replacement is locked once arbitration commences."""
