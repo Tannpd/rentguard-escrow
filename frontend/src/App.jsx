@@ -16,7 +16,13 @@ import {
   ExternalLink,
   DollarSign,
   Compass,
-  Briefcase
+  Briefcase,
+  LayoutDashboard,
+  TrendingUp,
+  ShieldCheck,
+  Zap,
+  Activity,
+  Award
 } from 'lucide-react';
 
 export default function App() {
@@ -40,7 +46,7 @@ export default function App() {
     contractAddress
   } = useRentGuard();
 
-  const [activeTab, setActiveTab] = useState('CREATE_CASE'); // CREATE_CASE or VIEW_DOSSIERS
+  const [activeTab, setActiveTab] = useState('DASHBOARD'); // DASHBOARD, CREATE_CASE, or VIEW_DOSSIERS
   const [selectedEscrowId, setSelectedEscrowId] = useState(null);
   
   // Form States
@@ -69,9 +75,8 @@ export default function App() {
       setLandlordInput('');
       setDepositInput('10.0');
       setLeaseTermsUrlInput('');
-      // Switch tab to view the escrow
       setActiveTab('VIEW_DOSSIERS');
-      setSelectedEscrowId(0); // View newest
+      setSelectedEscrowId(0);
     } catch (err) {
       console.error(err);
     }
@@ -97,6 +102,17 @@ export default function App() {
       console.error(err);
     }
   };
+
+  // Calculate Dashboard Analytics Metrics
+  const totalEscrows = escrows.length;
+  const activeEscrows = escrows.filter(e => e.status === 'ACTIVE').length;
+  const disputedEscrows = escrows.filter(e => e.status === 'DISPUTED').length;
+  const refundedEscrows = escrows.filter(e => e.status === 'RESOLVED_REFUNDED').length;
+  const splitEscrows = escrows.filter(e => e.status === 'RESOLVED_SPLIT').length;
+  const failedEscrows = escrows.filter(e => e.status === 'FAILED').length;
+
+  const totalValueLocked = escrows.reduce((sum, e) => sum + Number(e.amount), 0);
+  const tenantRefundRate = totalEscrows > 0 ? Math.round(((refundedEscrows + splitEscrows) / totalEscrows) * 100) : 100;
 
   return (
     <div className="dossier-container">
@@ -169,6 +185,15 @@ export default function App() {
           {/* Tabs */}
           <div className="dossier-tabs">
             <button 
+              onClick={() => {
+                setActiveTab('DASHBOARD');
+                fetchEscrowsState();
+              }}
+              className={`dossier-tab ${activeTab === 'DASHBOARD' ? 'active' : ''}`}
+            >
+              📊 ESCROW DASHBOARD
+            </button>
+            <button 
               onClick={() => setActiveTab('CREATE_CASE')}
               className={`dossier-tab ${activeTab === 'CREATE_CASE' ? 'active' : ''}`}
             >
@@ -201,6 +226,253 @@ export default function App() {
             {error && (
               <div style={{ background: 'var(--court-red-dim)', borderLeft: '4px solid var(--court-red)', padding: '12px 16px', borderRadius: '4px', marginBottom: '20px', fontFamily: 'var(--font-monospace)', fontSize: '13px', color: '#fca5a5' }}>
                 <span style={{ fontWeight: 'bold' }}>ERROR CODE:</span> {error}
+              </div>
+            )}
+
+            {/* TAB CONTENT: DASHBOARD */}
+            {activeTab === 'DASHBOARD' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '28px' }}>
+                
+                {/* TOP KPI CARDS GRID */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+                  <div style={{ background: 'var(--bg-card)', border: '1px solid rgba(255, 215, 0, 0.2)', borderRadius: '8px', padding: '20px', position: 'relative', overflow: 'hidden' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                      <span style={{ fontFamily: 'var(--font-typewriter)', fontSize: '11px', color: 'var(--text-muted)' }}>TOTAL VALUE LOCKED</span>
+                      <DollarSign size={18} color="var(--brand-yellow)" />
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-typewriter)', fontSize: '24px', fontWeight: 'bold', color: 'var(--brand-yellow)' }}>
+                      {formatGen(totalValueLocked)} GEN
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-monospace)', fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                      Secured in RentGuard Vault
+                    </div>
+                  </div>
+
+                  <div style={{ background: 'var(--bg-card)', border: '1px solid rgba(255, 215, 0, 0.2)', borderRadius: '8px', padding: '20px', position: 'relative', overflow: 'hidden' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                      <span style={{ fontFamily: 'var(--font-typewriter)', fontSize: '11px', color: 'var(--text-muted)' }}>TOTAL CASE FILES</span>
+                      <FolderOpen size={18} color="var(--brand-yellow)" />
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-typewriter)', fontSize: '24px', fontWeight: 'bold', color: '#fff' }}>
+                      {totalEscrows} DOSSIERS
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-monospace)', fontSize: '11px', color: 'var(--verified-green)', marginTop: '4px' }}>
+                      {activeEscrows} Active Leases
+                    </div>
+                  </div>
+
+                  <div style={{ background: 'var(--bg-card)', border: '1px solid rgba(239, 68, 68, 0.3)', borderRadius: '8px', padding: '20px', position: 'relative', overflow: 'hidden' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                      <span style={{ fontFamily: 'var(--font-typewriter)', fontSize: '11px', color: 'var(--court-red)' }}>IN AI ARBITRATION</span>
+                      <Scale size={18} color="var(--court-red)" />
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-typewriter)', fontSize: '24px', fontWeight: 'bold', color: 'var(--court-red)' }}>
+                      {disputedEscrows} DISPUTED
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-monospace)', fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' }}>
+                      Pending LLM Decree
+                    </div>
+                  </div>
+
+                  <div style={{ background: 'var(--bg-card)', border: '1px solid rgba(16, 185, 129, 0.3)', borderRadius: '8px', padding: '20px', position: 'relative', overflow: 'hidden' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                      <span style={{ fontFamily: 'var(--font-typewriter)', fontSize: '11px', color: 'var(--verified-green)' }}>SETTLED & DISBURSED</span>
+                      <ShieldCheck size={18} color="var(--verified-green)" />
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-typewriter)', fontSize: '24px', fontWeight: 'bold', color: 'var(--verified-green)' }}>
+                      {refundedEscrows + splitEscrows} RESOLVED
+                    </div>
+                    <div style={{ fontFamily: 'var(--font-monospace)', fontSize: '11px', color: 'var(--verified-green)', marginTop: '4px' }}>
+                      {tenantRefundRate}% Tenant Protection Rate
+                    </div>
+                  </div>
+                </div>
+
+                {/* MIDDLE PANEL: CASE STATUS BREAKDOWN & SYSTEM STATUS */}
+                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: '20px' }}>
+                  
+                  {/* STATUS BREAKDOWN & PROGRESS BARS */}
+                  <div style={{ background: 'var(--bg-card)', border: '1px solid rgba(255, 215, 0, 0.15)', borderRadius: '8px', padding: '24px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px', borderBottom: '1px solid rgba(255,215,0,0.1)', paddingBottom: '12px' }}>
+                      <h3 style={{ fontFamily: 'var(--font-typewriter)', fontSize: '15px', color: 'var(--brand-yellow)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <Activity size={16} /> CASE DOSSIER STATUS DISTRIBUTION
+                      </h3>
+                      <span style={{ fontFamily: 'var(--font-monospace)', fontSize: '11px', color: 'var(--text-muted)' }}>ON-CHAIN METRICS</span>
+                    </div>
+
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontFamily: 'var(--font-monospace)', marginBottom: '6px' }}>
+                          <span style={{ color: 'var(--brand-yellow)' }}>● ACTIVE ESCROW LEASES</span>
+                          <span>{activeEscrows} / {totalEscrows} ({totalEscrows > 0 ? Math.round((activeEscrows / totalEscrows) * 100) : 0}%)</span>
+                        </div>
+                        <div style={{ background: '#0f172a', height: '10px', borderRadius: '5px', overflow: 'hidden' }}>
+                          <div style={{ background: 'var(--brand-yellow)', height: '100%', width: `${totalEscrows > 0 ? (activeEscrows / totalEscrows) * 100 : 0}%`, transition: 'width 0.4s ease' }} />
+                        </div>
+                      </div>
+
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontFamily: 'var(--font-monospace)', marginBottom: '6px' }}>
+                          <span style={{ color: 'var(--court-red)' }}>● IN DISPUTE & AI ARBITRATION</span>
+                          <span>{disputedEscrows} / {totalEscrows} ({totalEscrows > 0 ? Math.round((disputedEscrows / totalEscrows) * 100) : 0}%)</span>
+                        </div>
+                        <div style={{ background: '#0f172a', height: '10px', borderRadius: '5px', overflow: 'hidden' }}>
+                          <div style={{ background: 'var(--court-red)', height: '100%', width: `${totalEscrows > 0 ? (disputedEscrows / totalEscrows) * 100 : 0}%`, transition: 'width 0.4s ease' }} />
+                        </div>
+                      </div>
+
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontFamily: 'var(--font-monospace)', marginBottom: '6px' }}>
+                          <span style={{ color: 'var(--verified-green)' }}>● 100% REFUNDED TO TENANT</span>
+                          <span>{refundedEscrows} / {totalEscrows} ({totalEscrows > 0 ? Math.round((refundedEscrows / totalEscrows) * 100) : 0}%)</span>
+                        </div>
+                        <div style={{ background: '#0f172a', height: '10px', borderRadius: '5px', overflow: 'hidden' }}>
+                          <div style={{ background: 'var(--verified-green)', height: '100%', width: `${totalEscrows > 0 ? (refundedEscrows / totalEscrows) * 100 : 0}%`, transition: 'width 0.4s ease' }} />
+                        </div>
+                      </div>
+
+                      <div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontFamily: 'var(--font-monospace)', marginBottom: '6px' }}>
+                          <span style={{ color: '#3b82f6' }}>● DEDUCTION APPROVED (SPLIT)</span>
+                          <span>{splitEscrows} / {totalEscrows} ({totalEscrows > 0 ? Math.round((splitEscrows / totalEscrows) * 100) : 0}%)</span>
+                        </div>
+                        <div style={{ background: '#0f172a', height: '10px', borderRadius: '5px', overflow: 'hidden' }}>
+                          <div style={{ background: '#3b82f6', height: '100%', width: `${totalEscrows > 0 ? (splitEscrows / totalEscrows) * 100 : 0}%`, transition: 'width 0.4s ease' }} />
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* GENLAYER AI ARBITRATION KERNEL MONITOR */}
+                  <div style={{ background: 'var(--bg-card)', border: '1px solid rgba(255, 215, 0, 0.15)', borderRadius: '8px', padding: '24px', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                    <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '12px' }}>
+                        <Zap size={16} color="var(--brand-yellow)" />
+                        <h4 style={{ fontFamily: 'var(--font-typewriter)', fontSize: '13px', color: 'var(--brand-yellow)', margin: 0 }}>
+                          GENLAYER AI KERNEL
+                        </h4>
+                      </div>
+                      <div style={{ fontSize: '11px', fontFamily: 'var(--font-monospace)', color: '#94a3b8', lineHeight: '18px', marginBottom: '16px' }}>
+                        Arbitrates security deposits under Real Estate Common Law, distinguishing normal wear-and-tear from actual damage.
+                      </div>
+
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-monospace)' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px dashed #334155', paddingBottom: '4px' }}>
+                          <span style={{ color: 'var(--text-muted)' }}>NETWORK:</span>
+                          <span style={{ color: 'var(--verified-green)' }}>StudioNet v0.2.16</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px dashed #334155', paddingBottom: '4px' }}>
+                          <span style={{ color: 'var(--text-muted)' }}>CONSENSUS:</span>
+                          <span style={{ color: 'var(--brand-yellow)' }}>Non-Det Web Scrape</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', borderBottom: '1px dashed #334155', paddingBottom: '4px' }}>
+                          <span style={{ color: 'var(--text-muted)' }}>TOLERANCE:</span>
+                          <span>+/- 10% Spectrum</span>
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                          <span style={{ color: 'var(--text-muted)' }}>WEAR & TEAR:</span>
+                          <span style={{ color: 'var(--verified-green)' }}>100% Protected</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div style={{ marginTop: '20px' }}>
+                      <button 
+                        onClick={() => setActiveTab('CREATE_CASE')}
+                        className="dossier-btn"
+                        style={{ width: '100%', background: 'var(--brand-yellow)', color: 'var(--bg-dark)', fontWeight: 'bold', fontSize: '12px' }}
+                      >
+                        [+] NEW INTAKE CASE →
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* RECENT CASE FILES LEDGER TABLE */}
+                <div style={{ background: 'var(--bg-card)', border: '1px solid rgba(255, 215, 0, 0.15)', borderRadius: '8px', padding: '24px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', borderBottom: '1px solid rgba(255,215,0,0.1)', paddingBottom: '12px' }}>
+                    <h3 style={{ fontFamily: 'var(--font-typewriter)', fontSize: '15px', color: 'var(--brand-yellow)', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <FileText size={16} /> RECENT SECURITY DEPOSIT LEDGER
+                    </h3>
+                    <button 
+                      onClick={() => setActiveTab('VIEW_DOSSIERS')}
+                      style={{ background: 'transparent', border: 'none', color: 'var(--brand-yellow)', fontFamily: 'var(--font-monospace)', fontSize: '12px', cursor: 'pointer', textDecoration: 'underline' }}
+                    >
+                      VIEW ALL DOSSIERS ({escrows.length}) →
+                    </button>
+                  </div>
+
+                  {escrows.length > 0 ? (
+                    <div style={{ overflowX: 'auto' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontFamily: 'var(--font-monospace)', fontSize: '12px' }}>
+                        <thead>
+                          <tr style={{ borderBottom: '1px solid #334155', color: 'var(--brand-yellow)', textAlign: 'left' }}>
+                            <th style={{ padding: '10px' }}>CASE ID</th>
+                            <th style={{ padding: '10px' }}>TENANT</th>
+                            <th style={{ padding: '10px' }}>LANDLORD</th>
+                            <th style={{ padding: '10px' }}>DEPOSIT (GEN)</th>
+                            <th style={{ padding: '10px' }}>CLAIM ROLE</th>
+                            <th style={{ padding: '10px' }}>STATUS</th>
+                            <th style={{ padding: '10px', textAlign: 'right' }}>ACTION</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {escrows.slice(0, 5).map((escrow) => {
+                            const isDisputed = escrow.status === 'DISPUTED';
+                            const isResolved = escrow.status.startsWith('RESOLVED');
+                            const isFailed = escrow.status === 'FAILED';
+
+                            let badgeColor = 'var(--brand-yellow)';
+                            if (isDisputed) badgeColor = 'var(--court-red)';
+                            if (isResolved) badgeColor = 'var(--verified-green)';
+                            if (isFailed) badgeColor = '#94a3b8';
+
+                            return (
+                              <tr key={escrow.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.05)' }}>
+                                <td style={{ padding: '12px 10px', fontWeight: 'bold', color: 'var(--brand-yellow)', fontFamily: 'var(--font-typewriter)' }}>
+                                  #00{escrow.id}
+                                </td>
+                                <td style={{ padding: '12px 10px', color: '#cbd5e1' }}>
+                                  {escrow.tenant.slice(0, 10)}...
+                                </td>
+                                <td style={{ padding: '12px 10px', color: '#cbd5e1' }}>
+                                  {escrow.landlord.slice(0, 10)}...
+                                </td>
+                                <td style={{ padding: '12px 10px', fontWeight: 'bold', color: 'var(--brand-yellow)' }}>
+                                  {formatGen(escrow.amount)} GEN
+                                </td>
+                                <td style={{ padding: '12px 10px', color: escrow.claim_role === 'TENANT' ? 'var(--verified-green)' : escrow.claim_role === 'LANDLORD' ? 'var(--court-red)' : 'var(--text-muted)' }}>
+                                  {escrow.claim_role || 'NONE'}
+                                </td>
+                                <td style={{ padding: '12px 10px' }}>
+                                  <span style={{ border: `1px solid ${badgeColor}`, color: badgeColor, padding: '2px 8px', borderRadius: '4px', fontSize: '10px' }}>
+                                    {escrow.status.replace('RESOLVED_', '')}
+                                  </span>
+                                </td>
+                                <td style={{ padding: '12px 10px', textAlign: 'right' }}>
+                                  <button
+                                    onClick={() => {
+                                      setSelectedEscrowId(escrow.id);
+                                      setActiveTab('VIEW_DOSSIERS');
+                                    }}
+                                    style={{ background: 'rgba(255, 215, 0, 0.1)', border: '1px solid var(--brand-yellow-dim)', color: 'var(--brand-yellow)', padding: '4px 10px', borderRadius: '4px', fontSize: '11px', cursor: 'pointer' }}
+                                  >
+                                    INSPECT →
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)', fontFamily: 'var(--font-typewriter)' }}>
+                      NO CASE DOSSIERS ON-CHAIN YET. CREATE THE FIRST PROPERTY INTAKE ABOVE.
+                    </div>
+                  )}
+                </div>
+
               </div>
             )}
 
