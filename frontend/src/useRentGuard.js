@@ -2,7 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import { createClient, createAccount } from 'genlayer-js';
 import { studionet } from 'genlayer-js/chains';
 
-const CONTRACT_ADDRESS = '0x2c3FdCe08a0C921CbFFe4651dE9287e5d6eF9568';
+const CONTRACT_ADDRESS = '0x83B043e626c2C46c6b0439993d6038CB96f9F298';
 
 // Custom chain that proxies RPC through Vercel same-origin to bypass browser CORS policies
 const getRpcEndpoint = () => {
